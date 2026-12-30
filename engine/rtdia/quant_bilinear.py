@@ -1026,13 +1026,7 @@ def solve_huber_irls_cohort(
                 b_pos = bsl[r_has]
                 non_b_pos = t_pos[~b_pos]
                 if non_b_pos.shape[0] > 0:
-                    fb_anc_np[b_loc] = (
-                        non_b_pos.sum(axis=0, dtype=np.float64)
-                        if non_b_pos.shape[0] <= 3
-                        else np.partition(non_b_pos, non_b_pos.shape[0] - 3, axis=0)[
-                            non_b_pos.shape[0] - 3 :
-                        ].sum(axis=0, dtype=np.float64)
-                    )
+                    fb_anc_np[b_loc] = non_b_pos.sum(axis=0, dtype=np.float64)
                 l_pos = np.zeros(t_pos.shape, dtype=np.float32)
                 l_pos[v_pos] = np.log2(t_pos[v_pos])
                 if max_transitions > 0 and l_pos.shape[0] > max_transitions:

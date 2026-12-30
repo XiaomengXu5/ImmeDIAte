@@ -240,6 +240,7 @@ immediate build-lib \
 immediate search \
   --raw-dir ./my_cohort/raw \
   --speclib ./my_cohort/lib_distill/rtdia_empirical.parquet \
+  --decoy-mode mutated \
   --out-dir ./my_cohort/out \
   --out-prefix my_cohort
 ```

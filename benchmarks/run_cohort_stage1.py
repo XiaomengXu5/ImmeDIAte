@@ -340,7 +340,7 @@ def main() -> int:
         f"[Stage 2 Complete in {s2.timings_sec['total_s']:.2f} s!] "
         f"(PassA_GlobalFDR={s2.timings_sec['pass_a_global_fdr_s']:.1f}s, "
         f"PassB_MBR={s2.timings_sec['pass_b_mbr_quant_s']:.1f}s, "
-        f"MaxLFQ={s2.timings_sec['maxlfq_solve_s']:.1f}s)\n"
+        f"QuantSolve({args.quant_backend})={s2.timings_sec['quant_solve_s']:.1f}s)\n"
         f"  Global 1% Precursors     = {s2.n_global_precursors_1pct:,}\n"
         f"  Global 1% Protein Groups = {s2.n_global_proteins_1pct:,}\n"
         f"  Zero-Reread Top-3 MBR    = +{s2.n_mbr_rescued_entries:,} rescued entries "

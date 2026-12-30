@@ -64,7 +64,7 @@ class AppConfig:
         _add("Repository", self.repo_root)
         _add("Home", Path.home())
         if os.name == "nt":
-            for drive in ("W:\\", "D:\\", "E:\\", "C:\\"):
+            for drive in ("C:\\", "D:\\", "E:\\", "W:\\"):
                 _add(f"Drive {drive[0]}:", Path(drive))
         else:
             for extra in (Path("/Volumes"), Path("/mnt"), Path("/data")):

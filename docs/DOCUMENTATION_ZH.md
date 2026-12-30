@@ -239,6 +239,7 @@ immediate build-lib \
 immediate search \
   --raw-dir ./my_cohort/raw \
   --speclib ./my_cohort/lib_distill/rtdia_empirical.parquet \
+  --decoy-mode mutated \
   --out-dir ./my_cohort/out \
   --out-prefix my_cohort
 ```
@@ -391,7 +392,5 @@ immediate web --host 0.0.0.0 --port 8080 --cohort /path/to/output
 ---
 
 ## 12. 开源协议（`MITNC-1.0`）与第三方依赖声明
-
-Copyright (c) 2026 Xiaomeng Xu.
 
 本项目采用 **`MIT + NO CLAUDE License (MITNC-1.0)`**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）发布——完整条款请查阅 [`LICENSE`](../LICENSE) 与 [`NOTICE`](../NOTICE)。所有外部依赖均遵循其各自原始许可协议。

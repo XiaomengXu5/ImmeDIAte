@@ -17,8 +17,8 @@ $Candidates = @()
 if ($env:CONDA_PREFIX) {
     $Candidates += (Join-Path $env:CONDA_PREFIX "python.exe")
 }
-if (Test-Path "W:\rtdia_env\python.exe") {
-    $Candidates += "W:\rtdia_env\python.exe"
+if ($env:VIRTUAL_ENV) {
+    $Candidates += (Join-Path $env:VIRTUAL_ENV "Scripts\python.exe")
 }
 $Candidates += @("python", "py")
 
@@ -35,10 +35,14 @@ foreach ($cand in $Candidates) {
     }
 }
 if (-not $PythonExe) {
-    throw "Python >= 3.10 not found in PATH. Please create W:\rtdia_env or activate your conda environment first."
+    throw "Python >= 3.10 not found in PATH. Please activate your conda/venv Python >= 3.10 environment first."
 }
 
-& $PythonExe -m pip install numpy polars pyarrow -i https://pypi.tuna.tsinghua.edu.cn/simple
+$PipArgs = @("-m", "pip", "install", "numpy", "polars", "pyarrow")
+if ($env:PIP_INDEX_URL) {
+    $PipArgs += @("-i", $env:PIP_INDEX_URL)
+}
+& $PythonExe @PipArgs
 & $PythonExe -m pip install --no-build-isolation --no-deps -e "$RepoRoot\engine"
 
 Write-Host "=== [3/5] Checking .NET 8 SDK ===" -ForegroundColor Cyan
