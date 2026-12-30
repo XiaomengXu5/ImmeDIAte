@@ -328,7 +328,7 @@ immediate search \
 
 | 文件 / 目录 | 说明 |
 | :--- | :--- |
-| `<prefix>.pg_matrix.tsv` | **蛋白组定量矩阵**（全局 1% Picked-Protein FDR），列为 `Protein.Group`、`Genes` 与每针线性定量丰度。 |
+| `<prefix>.pg_matrix.tsv` | **蛋白组定量矩阵**（全局 1% Picked-Protein FDR）。列为 `Protein.Group`、`Genes` 与每针线性相对蛋白丰度（默认 `--quant-backend huber_irls` 输出 **ImmeDIAte / BTF protein intensity**，默认不做跨针强制归一化，缺失值记为空/`NaN` 而非 `0`）。适用于同一蛋白跨样本的相对定量（不代表不同蛋白间的绝对分子浓度），可在排除缺失值后取 `log2` 并结合实验设计进行归一化与差异检验；极少数无共享肽段连接的多连通分量蛋白（典型队列中 `<0.1%`），跨分量比值依赖各分量参考锚定而非直接配对转移证据。 |
 | `<prefix>.pr_matrix.tsv` | **前体定量矩阵**（全局 1% 前体 FDR + MBR 召回），列为 `Precursor.Id`、`Protein.Group`、`Genes` 与每针定量值。 |
 | `<prefix>.qc_summary.tsv` | **单针物理因果质控表**：包含鉴定数、`RT_MAD`、实测 `FWHM`、MS1/MS2 `ppm` 偏差、PEG 评分、溶剂基线 TIC、`%MaxIIT`、故障分类与建议动作。 |
 | `gpuquant/<run>.gpuquant` | **轻量 Stage 1 中间文件**（ZSTD Parquet），对称保存目标/诱饵 Top-3 候选峰、32 维物理特征、12 碎片面积与 LOO 评分、MS1 同位素面积与 JSON 页脚遥测。 |
