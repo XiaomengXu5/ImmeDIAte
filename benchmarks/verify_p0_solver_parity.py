@@ -65,10 +65,11 @@ def main() -> int:
     max_hops_seen = 0
     n_over_16 = 0
     n_multi_comp = 0
-    for pg_i, rows in enumerate(prep.pg_to_rows):
+    for pg_name in prep.pg_names:
+        rows = prep.pg_to_rows.get(pg_name, [])
         if not rows:
             continue
-        m_sub = prep.s1_present[rows, :]
+        m_sub = prep.s1_present[np.asarray(rows, dtype=np.int64), :]
         if not m_sub.any():
             continue
         active = m_sub.any(axis=0)
