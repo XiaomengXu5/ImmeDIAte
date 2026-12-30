@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rtdia"
+version = "2.2.0"
+description = "ImmeDIAte (RT-GPU-DIA v2.2): GPU-accelerated, sampling-aware robust quantification engine for DIA proteomics"
+authors = [{ name = "Xiaomeng Xu" }]
+license = { text = "LicenseRef-MITNC-1.0" }
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "torch>=2.2",
+    "polars>=0.20",
+    "pyarrow>=14.0",
+]
+
+[project.optional-dependencies]
+gpu = [
+    "triton>=3.0; platform_system == 'Linux'",
+]
+
+[project.scripts]
+immediate = "rtdia.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["rtdia*"]

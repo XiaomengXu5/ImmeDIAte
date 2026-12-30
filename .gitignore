@@ -1,0 +1,66 @@
+# ==============================================================================
+# RT-GPU-DIA Clean-Room & Mass Spectrometry Data Ignore Rules
+# ==============================================================================
+
+# 1. Mass Spectrometry Raw, Spectral Libraries & Binary Tensor Artifacts (NEVER commit!)
+*.raw
+*.RAW
+*.mzML
+*.mzXML
+*.d
+*.wiff
+*.csrbin
+*.speclib
+*.parquet
+*.gpuquant
+*.tsv
+*.csv
+*.feather
+*.arrow
+*.blib
+data/
+data_test/
+Fault_Archive/
+outputs/
+
+# 2. Vendor Binaries (Thermo RawFileReader MUST be pulled via NuGet, never committed!)
+*.dll
+*.exe
+*.pdb
+*.nupkg
+
+# 3. .NET 8 Build Artifacts
+decoder/bin/
+decoder/obj/
+bin/
+obj/
+.vs/
+
+# 4. Python / PyTorch / Triton / uv Artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.triton/
+
+# 5. OS, Frontend & Demo Artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.log
+node_modules/
+webapp/.demo_cohort/
+webapp/.state.json
+.licenses/

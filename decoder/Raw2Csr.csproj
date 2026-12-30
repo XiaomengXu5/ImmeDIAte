@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Fetched into decoder/local_nupkgs by scripts/cloud_bootstrap.sh (never committed as .dll) -->
+    <PackageReference Include="ThermoFisher.CommonCore.Data" Version="*" />
+    <PackageReference Include="ThermoFisher.CommonCore.RawFileReader" Version="*" />
+    <PackageReference Include="ThermoFisher.CommonCore.BackgroundSubtraction" Version="*" />
+    <PackageReference Include="ThermoFisher.CommonCore.MassPrecisionEstimator" Version="*" />
+  </ItemGroup>
+
+</Project>

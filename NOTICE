@@ -1,0 +1,33 @@
+ImmeDIAte (RT-GPU-DIA v2.2)
+Copyright (c) 2026 Xiaomeng Xu
+
+This software is licensed under the MIT + NO CLAUDE License (MITNC-1.0,
+SPDX-License-Identifier: LicenseRef-MITNC-1.0). See the accompanying LICENSE
+file for full terms, including Section 2 (NO CLAUDE EXCLUSION).
+
+================================================================================
+Third-Party Software & Dependency Notice
+================================================================================
+
+1. External Open-Source Runtime / Build Dependencies (installed separately via
+   pip, conda, npm, or NuGet; not vendored in this source repository):
+   - PyTorch (BSD-3-Clause) & OpenAI Triton (MIT)
+   - NumPy (BSD-3-Clause), SciPy (BSD-3-Clause), Matplotlib (PSF-based)
+   - Apache Arrow / Parquet (Apache-2.0) & Polars (MIT)
+   - FastAPI / Uvicorn (MIT / BSD-3-Clause), React / Vite / ECharts (MIT / Apache-2.0)
+   - Optional library-free & benchmark integrations:
+     MannLabs/alphapeptdeep (Apache-2.0), MannLabs/directlfq (Apache-2.0),
+     and MannLabs/alphakraken (Apache-2.0)
+
+2. Thermo Fisher Scientific RawFileReader SDK Notice:
+   - The `decoder/` (.NET 8) module references the official NuGet package
+     `ThermoFisher.CommonCore.RawFileReader` at build time.
+   - No vendor `.dll` binaries are stored in this source repository.
+   - Running `Raw2Csr` on `.raw` files requires explicit user acceptance of the
+     Thermo Fisher Scientific RawFileReader License Agreement via the CLI flag
+     `--accept-thermo-license` (or environment variable `RTDIA_ACCEPT_THERMO_EULA=1`).
+
+3. Clean-Room Development Boundary:
+   - Proprietary or source-available third-party DIA search engines are strictly
+     excluded from source reference, linking, or code derivation, and are only
+     executed externally as independent black-box benchmark baselines.
