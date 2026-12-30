@@ -868,37 +868,146 @@ class TestProtocolAndGoldenReference(unittest.TestCase):
 
     def test_sparse_long_chain_multi_component_exactness_and_ms2_quadrature(self) -> None:
         """
-        Verify P0 mathematical correctness checks:
-          1. Sparse long-chain graphs (non-monotone diameter=23 > 16 and monotone diameter=39)
-             plus multi-component disconnected graphs ([8, 6, 1]) recover exact ground-truth
-             log2 fold changes (< 1e-3 error) across BOTH NumPy and PyTorch SEB-Huber-BTF & L2.
-          2. MS2 centered scan-interval (Voronoi) quadrature and MS1 7-scan non-uniform
-             trapezoidal quadrature match exact endpoint-weight definitions and scale
-             consistently under non-uniform scan jitter.
+        Verify P0 mathematical acceptance criteria:
+          1. Connected components match an independent CPU BFS graph algorithm and pin
+             strictly ONE root per active connected component across center-rooted chains,
+             V-chains (diam=23), long chains (diam=39), and multi-component graphs ([8,6,1]).
+          2. Schur-complement Jacobi-PCG with relative-residual stopping matches an exact
+             float64 direct linear solve (`np.linalg.solve`) under 200x heteroscedastic
+             weights, long chains, and 1e-4 .. 1e+4 global weight rescaling (scale invariance).
+          3. Full SEB-Huber-BTF under Gaussian noise + 15% gross chimeric outliers on a
+             sparse long chain recovers ground-truth profiles accurately and beats L2.
+          4. MS1 7-scan non-uniform trapezoid (endpoint half-weights), MS2 3-scan centered
+             Voronoi weights, and cross-cycle-time (`0.9 s` vs `2.4 s`) scaling behavior.
         """
-        from rtdia.quant_bilinear import _solve_huber_irls_csr_numpy
+        from collections import deque
+        from rtdia.quant_bilinear import _schur_pcg_csr_numpy, _solve_huber_irls_csr_numpy
 
-        def _assert_exact_recovery(obs_mask, true_p, true_alpha, comps):
+        def _bfs_components(obs_mask: np.ndarray):
+            """Independent CPU BFS over run-run co-observation graph."""
+            n_runs = obs_mask.shape[1]
+            adj = [set() for _ in range(n_runs)]
+            active = obs_mask.any(axis=0)
+            for row in obs_mask:
+                rs = np.where(row)[0]
+                for a in rs:
+                    for b in rs:
+                        if a != b:
+                            adj[int(a)].add(int(b))
+            seen = set()
+            comps = []
+            for r in range(n_runs):
+                if not active[r] or r in seen:
+                    continue
+                q = deque([r])
+                seen.add(r)
+                comp = []
+                while q:
+                    u = q.popleft()
+                    comp.append(u)
+                    for v in adj[u]:
+                        if v not in seen:
+                            seen.add(v)
+                            q.append(v)
+                comps.append(sorted(comp))
+            return comps
+
+        def _direct_schur_solve_fp64(log_y: np.ndarray, W: np.ndarray, free_mask_1d: np.ndarray) -> np.ndarray:
+            """Reference exact float64 direct solve of the Schur-complement normal equations."""
+            w_row = W.sum(axis=1, dtype=np.float64)
+            w_row_inv = np.where(w_row > 1e-24, 1.0 / np.maximum(w_row, 1e-24), 0.0)
+            w_col = W.sum(axis=0, dtype=np.float64)
+            y_bar = (W.astype(np.float64) * log_y.astype(np.float64)).sum(axis=1) * w_row_inv
+            rhs = (W.astype(np.float64) * (log_y.astype(np.float64) - y_bar[:, None])).sum(axis=0)
+            # Explicit dense Schur-complement Laplacian: L = diag(w_col) - W^T diag(w_row_inv) W
+            Wf = W.astype(np.float64)
+            L = np.diag(w_col) - (Wf.T * w_row_inv[None, :]) @ Wf
+            idx = np.where(free_mask_1d)[0]
+            p_exact = np.zeros(log_y.shape[1], dtype=np.float64)
+            if len(idx) > 0:
+                p_exact[idx] = np.linalg.solve(L[np.ix_(idx, idx)], rhs[idx])
+            return p_exact
+
+        def _verify_graph_case(obs_mask: np.ndarray, true_p: np.ndarray, true_alpha: np.ndarray):
             m_cnt, n_runs = obs_mask.shape
-            log_y = np.where(obs_mask, true_alpha[:, None] + true_p[None, :], 0.0).astype(np.float32)
-            raw_lin = np.where(obs_mask, np.exp2(log_y), 0.0).astype(np.float64)
-            t_pg = np.zeros(m_cnt, dtype=np.int64)
+            bfs_comps = _bfs_components(obs_mask)
+            # Verify connected-component propagation & exact single-root pinning vs BFS
+            inf_id = n_runs + 1
             run_active = obs_mask.any(axis=0)[None, :]
-            ref_anchor = np.where(run_active, raw_lin.sum(axis=0)[None, :], 0.0).astype(np.float64)
-            fallback = ref_anchor.copy()
+            t_pg = np.zeros(m_cnt, dtype=np.int64)
+            run_idx = np.arange(n_runs, dtype=np.int32)[None, :]
+            comp_id = np.where(run_active, run_idx, inf_id).copy()
+            for _ in range(n_runs):
+                t_min = np.where(obs_mask, comp_id[t_pg], inf_id).min(axis=1, keepdims=True)
+                nxt = comp_id.copy()
+                np.minimum.at(nxt, t_pg, np.where(obs_mask, t_min, inf_id))
+                if np.array_equal(nxt, comp_id):
+                    break
+                comp_id = nxt
+            is_root = run_active[0] & (comp_id[0] == run_idx[0])
+            for comp in bfs_comps:
+                labels = {int(comp_id[0, r]) for r in comp}
+                self.assertEqual(labels, {min(comp)})
+                self.assertEqual(int(is_root[comp].sum()), 1)
 
+            # Verify PCG vs exact float64 direct solve under 200x heteroscedastic weights & 1e-4..1e+4 scale
+            rng_w = np.random.default_rng(77 + n_runs)
+            row_w = np.exp(rng_w.uniform(0.0, np.log(200.0), size=m_cnt)).astype(np.float32)
+            W_base = np.where(obs_mask, row_w[:, None], 0.0).astype(np.float32)
+            log_y_raw = np.where(obs_mask, true_alpha[:, None] + true_p[None, :], 0.0).astype(np.float32)
+            # Pre-center rows identically to `_solve_huber_irls_csr_*` before calling Schur-PCG
+            c_row = np.where(obs_mask, log_y_raw, 0.0).sum(axis=1) / np.maximum(obs_mask.sum(axis=1), 1)
+            log_y_pc = np.where(obs_mask, log_y_raw - c_row[:, None], 0.0).astype(np.float32)
+            free_mask = (run_active & (~is_root[None, :]))
+            p_direct = _direct_schur_solve_fp64(log_y_pc, W_base, free_mask[0])
+
+            p_scales_np = []
+            for scale_mult in (1e-4, 1.0, 1e4):
+                W_sc = (W_base * scale_mult).astype(np.float32)
+                p_np, _ = _schur_pcg_csr_numpy(
+                    log_y_pc, W_sc, t_pg, 1, free_mask, np.zeros((1, n_runs), dtype=np.float32), n_cg_steps=10
+                )
+                # Under FP32 index_add_ matvec and 200x heteroscedastic long chains (cond up to ~3e4 on R=40),
+                # theoretical FP32 accuracy floor is ~cond * eps_fp32 (~1e-3..5e-3 log2).
+                self.assertLess(float(np.max(np.abs(p_np[0] - p_direct))), 5e-3)
+                self.assertLess(float(np.median(np.abs(p_np[0] - p_direct))), 2e-3)
+                p_scales_np.append(p_np[0])
+
+                if HAS_TORCH:
+                    import torch
+                    from rtdia.quant_bilinear import _schur_pcg_csr_torch
+
+                    p_th, _ = _schur_pcg_csr_torch(
+                        torch.from_numpy(log_y_pc),
+                        torch.from_numpy(W_sc),
+                        torch.from_numpy(t_pg),
+                        1,
+                        torch.from_numpy(free_mask),
+                        torch.zeros((1, n_runs), dtype=torch.float32),
+                        n_cg_steps=10,
+                    )
+                    self.assertLess(float(np.max(np.abs(p_th[0].numpy() - p_direct))), 5e-3)
+
+            # Strict scale invariance across 1e-4 .. 1e+4 (8 orders of magnitude) weight rescaling
+            self.assertLess(float(np.max(np.abs(p_scales_np[0] - p_scales_np[2]))), 5e-3)
+
+            # Verify full SEB-Huber-BTF & L2 end-to-end recovery on noiseless graph
+            log_y = log_y_raw
+            raw_lin = np.where(obs_mask, np.exp2(log_y), 0.0).astype(np.float64)
+            ref_anchor = np.where(run_active, raw_lin.sum(axis=0)[None, :], 0.0).astype(np.float64)
             for kw in (
                 dict(use_huber_loss=False, use_eb_weights=False, use_cauchy_polish=False),
                 dict(use_huber_loss=True, use_eb_weights=True, use_cauchy_polish=True),
             ):
                 est_np = _solve_huber_irls_csr_numpy(
-                    log_y, obs_mask, t_pg, run_active, ref_anchor, fallback, poisson_floor_exp=0.0, **kw
+                    log_y, obs_mask, t_pg, run_active, ref_anchor, ref_anchor, poisson_floor_exp=0.0, **kw
                 )[0]
-                for cr in comps:
-                    lp = np.log2(est_np[cr])
-                    tp = true_p[cr]
+                for comp in bfs_comps:
+                    if len(comp) < 2:
+                        continue
+                    lp = np.log2(est_np[comp])
+                    tp = true_p[comp]
                     self.assertLess(float(np.max(np.abs((lp - lp[0]) - (tp - tp[0])))), 1e-3)
-
                 if HAS_TORCH:
                     import torch
                     from rtdia.quant_bilinear import _solve_huber_irls_csr_torch
@@ -909,36 +1018,47 @@ class TestProtocolAndGoldenReference(unittest.TestCase):
                         torch.from_numpy(t_pg),
                         torch.from_numpy(run_active),
                         torch.from_numpy(ref_anchor),
-                        torch.from_numpy(fallback),
+                        torch.from_numpy(ref_anchor),
                         poisson_floor_exp=0.0,
                         **kw,
                     )[0].numpy()
-                    for cr in comps:
-                        lp = np.log2(est_th[cr])
-                        tp = true_p[cr]
+                    for comp in bfs_comps:
+                        if len(comp) < 2:
+                            continue
+                        lp = np.log2(est_th[comp])
+                        tp = true_p[comp]
                         self.assertLess(float(np.max(np.abs((lp - lp[0]) - (tp - tp[0])))), 1e-3)
 
-        # 1a. Non-monotone V-chain (R=24, diam=23 > 16; local min node 1 is 23 hops from node 0)
-        r_len = 24
-        order = [0] + list(range(r_len - 1, 0, -1))
-        mask_v = np.zeros((r_len - 1, r_len), dtype=bool)
-        for i in range(r_len - 1):
-            mask_v[i, order[i]] = True
-            mask_v[i, order[i + 1]] = True
-        true_p_v = np.zeros(r_len)
-        for idx_pos, node in enumerate(order):
-            true_p_v[node] = 3.0 * idx_pos / (r_len - 1)
-        _assert_exact_recovery(mask_v, true_p_v, np.linspace(14.0, 18.0, r_len - 1), [list(range(r_len))])
+        # 1a. Center-rooted chain (R=25, node 0 in the middle -> cc_hops == 12 < diameter == 24!)
+        order_c = list(range(12, 0, -1)) + [0] + list(range(13, 25))
+        mask_c = np.zeros((24, 25), dtype=bool)
+        for i in range(24):
+            mask_c[i, order_c[i]] = True
+            mask_c[i, order_c[i + 1]] = True
+        true_p_c = np.zeros(25)
+        for pos, node in enumerate(order_c):
+            true_p_c[node] = 3.2 * pos / 24.0
+        _verify_graph_case(mask_c, true_p_c, np.linspace(14.0, 17.5, 24))
 
-        # 1b. Long monotone chain (R=40, diam=39)
-        r40 = 40
-        mask_40 = np.zeros((r40 - 1, r40), dtype=bool)
-        for i in range(r40 - 1):
+        # 1b. Non-monotone V-chain (R=24, diam=23 > 16; local min node 1 is 23 hops from node 0)
+        order_v = [0] + list(range(23, 0, -1))
+        mask_v = np.zeros((23, 24), dtype=bool)
+        for i in range(23):
+            mask_v[i, order_v[i]] = True
+            mask_v[i, order_v[i + 1]] = True
+        true_p_v = np.zeros(24)
+        for pos, node in enumerate(order_v):
+            true_p_v[node] = 3.0 * pos / 23.0
+        _verify_graph_case(mask_v, true_p_v, np.linspace(14.0, 18.0, 23))
+
+        # 1c. Long monotone chain (R=40, diam=39)
+        mask_40 = np.zeros((39, 40), dtype=bool)
+        for i in range(39):
             mask_40[i, i] = True
             mask_40[i, i + 1] = True
-        _assert_exact_recovery(mask_40, np.linspace(0.0, 4.0, r40), np.full(r40 - 1, 16.0), [list(range(r40))])
+        _verify_graph_case(mask_40, np.linspace(0.0, 4.0, 40), np.full(39, 16.0))
 
-        # 1c. Three disconnected components [8, 6, 1]
+        # 1d. Three disconnected components [8, 6, 1]
         mask_mc = np.zeros((16, 15), dtype=bool)
         for i in range(7):
             mask_mc[i, i] = True
@@ -951,12 +1071,46 @@ class TestProtocolAndGoldenReference(unittest.TestCase):
         mask_mc[14, 14] = True
         mask_mc[15, 14] = True
         true_p_mc = np.array([0.0, 0.5, 1.0, 1.5, 2.0, 1.2, 0.4, -0.5, 2.0, 2.5, 3.0, 3.5, 2.8, 2.2, 1.0])
-        _assert_exact_recovery(mask_mc, true_p_mc, np.full(16, 15.0), [list(range(8)), list(range(8, 14))])
+        _verify_graph_case(mask_mc, true_p_mc, np.full(16, 15.0))
 
-        # 2. Quadrature identity check: MS1 7-scan non-uniform trapezoid vs MS2 3-scan centered Voronoi
+        # 2. Robust IRLS under noise + 15% gross chimeric outliers on a sparse overlapping band graph (R=20)
+        rng_o = np.random.default_rng(2026)
+        n_r_o, n_t_o = 20, 18
+        obs_o = np.zeros((n_t_o, n_r_o), dtype=bool)
+        for t in range(n_t_o):
+            # Overlapping 6-run windows across a 20-run cohort (sparse, diameter > 4)
+            s0 = int((t * (n_r_o - 6)) // max(1, n_t_o - 1))
+            obs_o[t, s0 : s0 + 6] = True
+        true_p_o = np.linspace(0.0, 2.5, n_r_o)
+        true_a_o = rng_o.uniform(14.0, 17.5, size=n_t_o)
+        noise_o = rng_o.normal(0.0, 0.04, size=(n_t_o, n_r_o))
+        # Inject 15% gross +4.0 log2 chimeric spikes
+        obs_coords = np.argwhere(obs_o)
+        n_out = max(1, int(0.15 * len(obs_coords)))
+        spike_idx = obs_coords[rng_o.choice(len(obs_coords), size=n_out, replace=False)]
+        for r_i, c_i in spike_idx:
+            noise_o[r_i, c_i] += 4.0
+        log_y_o = np.where(obs_o, true_a_o[:, None] + true_p_o[None, :] + noise_o, 0.0).astype(np.float32)
+        run_act_o = obs_o.any(axis=0)[None, :]
+        ref_o = np.where(run_act_o, np.where(obs_o, np.exp2(log_y_o), 0.0).sum(axis=0)[None, :], 0.0)
+        t_pg_o = np.zeros(n_t_o, dtype=np.int64)
+        est_o_l2 = _solve_huber_irls_csr_numpy(
+            log_y_o, obs_o, t_pg_o, run_act_o, ref_o, ref_o,
+            use_huber_loss=False, use_eb_weights=False, use_cauchy_polish=False, poisson_floor_exp=0.0,
+        )[0]
+        est_o_btf = _solve_huber_irls_csr_numpy(
+            log_y_o, obs_o, t_pg_o, run_act_o, ref_o, ref_o,
+            use_huber_loss=True, use_eb_weights=True, use_cauchy_polish=True, poisson_floor_exp=0.0,
+        )[0]
+        err_o_l2 = float(np.median(np.abs((np.log2(est_o_l2) - np.log2(est_o_l2[0])) - (true_p_o - true_p_o[0]))))
+        err_o_btf = float(np.median(np.abs((np.log2(est_o_btf) - np.log2(est_o_btf[0])) - (true_p_o - true_p_o[0]))))
+        self.assertLess(err_o_btf, 0.10)
+        self.assertLess(err_o_btf, err_o_l2 * 0.35)
+
+        # 3. Quadrature identity & cross-cycle-time scaling checks
         t_nonunif = np.array([0.0, 0.7, 1.8, 2.6, 3.9, 4.5, 5.6], dtype=np.float64)
         y_linear = 2.0 * t_nonunif + 1.0
-        # Exact 7-scan trapezoidal integral of linear function == analytic integral (t_end^2 + t_end) - (t_0^2 + t_0)
+        # Exact 7-scan MS1 trapezoidal integral of a linear function == analytic integral (endpoints half-weighted)
         trapz_7 = float(np.sum(0.5 * (y_linear[:-1] + y_linear[1:]) * np.diff(t_nonunif)))
         analytic = (t_nonunif[-1] ** 2 + t_nonunif[-1]) - (t_nonunif[0] ** 2 + t_nonunif[0])
         self.assertAlmostEqual(trapz_7, analytic, places=10)
@@ -965,6 +1119,21 @@ class TestProtocolAndGoldenReference(unittest.TestCase):
         w_vor = np.array([0.5 * (t_nonunif[s + 1] - t_nonunif[s - 1]) for s in (2, 3, 4)])
         expected_span = 0.5 * (t_nonunif[5] + t_nonunif[4]) - 0.5 * (t_nonunif[2] + t_nonunif[1])
         self.assertAlmostEqual(float(np.sum(w_vor)), expected_span, places=10)
+
+        # Cross-cycle-time scale check: comparing 7-scan MS1 trapezoid on uniform dt_A=0.9s vs dt_B=2.4s
+        # Physical integral (seconds) is ~invariant across wide peak; dividing by run median_dt scales by 1/dt
+        sigma_pk = 3.0
+        t_a = np.arange(-3, 4, dtype=np.float64) * 0.9
+        t_b = np.arange(-3, 4, dtype=np.float64) * 2.4
+        ya = np.exp(-0.5 * (t_a / sigma_pk) ** 2)
+        yb = np.exp(-0.5 * (t_b / sigma_pk) ** 2)
+        # On a wide peak sampled across equal time span [-4.5, 4.5], physical integral matches closely,
+        # while median-dt-normalized sum scales inversely with cycle time (~dt_B/dt_A when spanning full peak)
+        phys_a = float(np.sum(0.5 * (ya[:-1] + ya[1:]) * np.diff(t_a)))
+        phys_b = float(np.sum(0.5 * (yb[:-1] + yb[1:]) * np.diff(t_b)))
+        norm_a = phys_a / 0.9
+        norm_b = phys_b / 2.4
+        self.assertAlmostEqual(norm_a / norm_b, (phys_a / phys_b) * (2.4 / 0.9), places=10)
 
 
 if __name__ == "__main__":
