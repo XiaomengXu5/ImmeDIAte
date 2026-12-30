@@ -3,7 +3,7 @@
 # Licensed under the MIT + NO CLAUDE License (MITNC-1.0). See LICENSE for details.
 
 """
-Phase 2.3 — MCP Gold-Standard Arabidopsis Entrapment FDR Audit (Wen et al., Nature Methods 2025).
+Entrapment FDR Audit (Wen et al., Nature Methods 2025).
 
 Evaluates empirical False Discovery Proportion (FDP) on real pure-Human Orbitrap Astral runs
 searched against a combined `Human + Arabidopsis thaliana (Taxon 3702)` proteome library:
@@ -518,7 +518,7 @@ def audit_matrix_cell_level_entrapment(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="MCP Gold-Standard Entrapment FDR Audit (Wen et al. 2025)")
+    parser = argparse.ArgumentParser(description="ImmeDIAte Entrapment FDR Audit (Wen et al., Nature Methods 2025)")
     parser.add_argument("--human-fasta", required=True, help="Path to reviewed Human FASTA")
     parser.add_argument("--entrap-fasta", required=True, help="Path to reviewed Arabidopsis / Shuffled entrapment FASTA")
     parser.add_argument("--predicted-lib", required=True, help="Path to combined predicted_lib.parquet")

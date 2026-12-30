@@ -6,14 +6,14 @@ r"""
 Multi-threaded HTTP Range resumable downloader for the 6 PXD046444 HYE .raw files.
 
 Features:
-  - Uses ONLY Python stdlib (zero extra packages needed in W:\rtdia_env).
-  - Splits remaining bytes into 4 MB chunks downloaded by N parallel workers through your
-    local HTTP proxy (default http://127.0.0.1:12450), multiplying throughput 5-10x.
+  - Uses ONLY Python stdlib (zero extra packages needed).
+  - Splits remaining bytes into 4 MB chunks downloaded by N parallel HTTP Range workers
+    (optional `--proxy http://127.0.0.1:<port>` if needed).
   - Preserves existing sequential partial downloads already on disk (never wastes bytes).
   - Persists chunk checkpoints in `<file>.dlstate.json` so Ctrl+C / network drops resume cleanly.
 
-Usage (Windows CMD):
-  W:\rtdia_env\python.exe benchmarks\download_hye_fast.py --out-dir W:\benchmarks\hye_PXD046444\raw --proxy http://127.0.0.1:12450 --workers 8
+Usage:
+  python benchmarks/download_hye_fast.py --out-dir ./hye_raw --workers 8
 """
 
 from __future__ import annotations
@@ -271,8 +271,8 @@ def download_one_file(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="8-thread resumable PRIDE PXD046444 HYE .raw downloader")
-    parser.add_argument("--out-dir", default=r"W:\benchmarks\hye_PXD046444\raw", help="Output directory on W:\\")
-    parser.add_argument("--proxy", default="http://127.0.0.1:12450", help="HTTP proxy URL (empty string for direct)")
+    parser.add_argument("--out-dir", default="./hye_raw", help="Output directory for downloaded .raw files")
+    parser.add_argument("--proxy", default="", help="Optional HTTP proxy URL (default empty for direct connection)")
     parser.add_argument("--workers", type=int, default=8, help="Parallel download threads per file (default 8)")
     parser.add_argument("--chunk-mb", type=int, default=4, help="Chunk size in MB (default 4)")
     parser.add_argument("--only", default="", help="Optional substring filter (e.g. '01.raw' or 'E10H50Y40')")

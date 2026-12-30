@@ -260,7 +260,7 @@ All commands are available both via `immediate <command>` (after `pip install -e
 | `--raw-glob` | `*.raw` | Glob pattern for selecting `.raw` files. |
 | `--speclib` | *(required)* | Empirical spectral library `.parquet` path (ImmeDIAte native or DIA-NN `report-lib.parquet`). |
 | `--out-dir` | *(required)* | Output directory for `.gpuquant`, matrices, and QC summary. |
-| `--out-prefix` | `rtdia_63runs` | Filename prefix for exported TSV matrices. |
+| `--out-prefix` | `immediate_cohort` | Filename prefix for exported TSV matrices. |
 | `--rt-half-win` | `20.0` | Calibrated RT search half-window in seconds (`20.0` for 5–10 min; `45.0` for ≥30 min). |
 | `--phys-quant-mode` | `trapz_hw1_ms1_7scan` | Triton peak integration mode (`trapz_hw1_ms1_7scan`, `trapz_hw2_ms1_7scan`, `ms2_trapz_only`, `ms1_7scan_only`, `legacy`). |
 | `--quant-backend` | `huber_irls` | Protein solver: `huber_irls` (`SEB-Huber-BTF`), `maxlfq`, or `directlfq`. |

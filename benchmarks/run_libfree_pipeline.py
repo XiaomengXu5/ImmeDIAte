@@ -93,8 +93,8 @@ def main() -> int:
         help="Input UniProt FASTA path (optional if an existing --predicted-lib .parquet is supplied)",
     )
     parser.add_argument("--raw-dir", required=True, help="Directory containing Thermo .raw files")
-    parser.add_argument("--raw-glob", default="*.raw", help="Glob pattern for .raw files (e.g. 'Exp390*.raw')")
-    parser.add_argument("--out-dir", required=True, help="Output directory (keep on W:\\ on Windows!)")
+    parser.add_argument("--raw-glob", default="*.raw", help="Glob pattern for .raw files (default '*.raw')")
+    parser.add_argument("--out-dir", required=True, help="Output directory")
     parser.add_argument(
         "--predicted-lib",
         default=None,

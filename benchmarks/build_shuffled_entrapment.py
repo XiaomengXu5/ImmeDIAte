@@ -3,7 +3,7 @@
 # Licensed under the MIT + NO CLAUDE License (MITNC-1.0). See LICENSE for details.
 
 """
-Phase 2.3 — Wen et al. (Nature Methods 2025) FDRBench 1:1 Shuffled-Human Entrapment Builder.
+Wen et al. (Nature Methods 2025) FDRBench 1:1 Shuffled-Human Entrapment Builder.
 
 Constructs a 100% eukaryotic-homology-free 1:1 KR-preserved tryptic-peptide-shuffled
 Human Entrapment benchmark (`r_prec ≈ 1.000`, `r_pg ≈ 1.000`, `0%` I/L overlap with Human):
@@ -188,7 +188,7 @@ def main() -> int:
         required=True,
         help="Existing Human AlphaPeptDeep predicted_lib.parquet (reused so only shuffled half runs GPU!)",
     )
-    parser.add_argument("--out-dir", required=True, help="Output directory (keep on W:\\ on Windows!)")
+    parser.add_argument("--out-dir", required=True, help="Output directory")
     parser.add_argument("--peptdeep-home", default=None, help="AlphaPeptDeep model cache dir")
     parser.add_argument("--nce", type=float, default=27.0)
     parser.add_argument("--instrument", default="Lumos")

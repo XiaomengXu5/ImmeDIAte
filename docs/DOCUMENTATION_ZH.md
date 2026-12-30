@@ -259,7 +259,7 @@ immediate search \
 | `--raw-glob` | `*.raw` | 匹配 `.raw` 文件的通配符。 |
 | `--speclib` | *(必填)* | 实测谱图库 `.parquet` 路径（ImmeDIAte 原生库或 DIA-NN `report-lib.parquet`）。 |
 | `--out-dir` | *(必填)* | 输出目录（存放 `.gpuquant`、矩阵与 QC 报告）。 |
-| `--out-prefix` | `rtdia_63runs` | 导出 TSV 文件前缀。 |
+| `--out-prefix` | `immediate_cohort` | 导出 TSV 文件前缀。 |
 | `--rt-half-win` | `20.0` | 校准后 RT 搜索半窗（秒）：5–10 分钟梯度用 `20.0`；30 分钟及以上梯度用 `45.0`。 |
 | `--phys-quant-mode` | `trapz_hw1_ms1_7scan` | Triton 积分模式（`trapz_hw1_ms1_7scan`、`trapz_hw2_ms1_7scan`、`ms2_trapz_only`、`ms1_7scan_only`、`legacy`）。 |
 | `--quant-backend` | `huber_irls` | 蛋白定量求解器：`huber_irls`（`SEB-Huber-BTF`）、`maxlfq` 或 `directlfq`。 |

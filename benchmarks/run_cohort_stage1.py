@@ -64,7 +64,7 @@ def decode_raw_to_csrbin(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Pipelined 63-run RT-GPU-DIA Stage 1 + Stage 2 cohort runner")
+    parser = argparse.ArgumentParser(description="ImmeDIAte GPU Stage 1 + Zero-Reread Stage 2 cohort runner")
     parser.add_argument("--raw-dir", required=True, help="Directory containing Thermo .raw files")
     parser.add_argument("--raw-glob", default="*.raw", help="Glob pattern to select .raw files (e.g. 'Exp390*.raw')")
     parser.add_argument("--speclib", required=True, help="Path to spectral library .parquet (e.g. report-lib.parquet)")
@@ -78,7 +78,7 @@ def main() -> int:
     parser.add_argument("--rt-half-win", type=float, default=20.0, help="Calibrated RT search half-window (s)")
     parser.add_argument("--skip-existing", action="store_true", help="Skip Stage 1 for runs with existing .gpuquant")
     parser.add_argument("--max-runs", type=int, default=None, help="Optional limit on number of runs (for smoke tests)")
-    parser.add_argument("--out-prefix", default="rtdia_63runs", help="Prefix for Stage 2 output matrices")
+    parser.add_argument("--out-prefix", default="immediate_cohort", help="Prefix for Stage 2 output matrices")
     parser.add_argument(
         "--quant-backend",
         default="huber_irls",

@@ -417,7 +417,7 @@ export const SearchTab: React.FC<SearchTabProps> = ({
                   label="Output Directory"
                   value={outDir}
                   onChange={setOutDir}
-                  placeholder={mode === 'stage2' ? '(Defaults to cohort folder)' : 'e.g. W:\\rt-gpu-dia\\out_cohort'}
+                  placeholder={mode === 'stage2' ? '(Defaults to cohort folder)' : 'e.g. /data/out_cohort or D:\\dia_out'}
                   onBrowse={() => setPicker('out_dir')}
                 />
               </div>

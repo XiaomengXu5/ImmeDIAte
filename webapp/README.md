@@ -33,7 +33,7 @@
 ## Quick Start
 
 ### 1. Install Lightweight Web Dependencies
-Inside your existing Python environment (e.g., `W:\rtdia_env` on Windows or `webapp/.venv` on macOS/Linux):
+Inside your existing Python environment (e.g., your `immediate` conda environment or `webapp/.venv`):
 ```bash
 pip install -r webapp/requirements-web.txt
 ```

@@ -23,22 +23,21 @@ HYE (`PXD046444`) Scientific Ablation Suite (Priorities #3 & #4):
       3. K1_no_ms1   (same K1 .gpuquant files with use_ms1=False in BTF)
     Reports FULL_MATRIX, STRICTLY SHARED_ONLY, and Q1..Q5 low-abundance accuracy.
 
-Usage (Windows CMD):
+Usage:
   # Part A only (~15 s on existing HYE cohort):
-  W:\rtdia_env\python.exe benchmarks\bench_hye_ablation.py ^
-    --fasta W:\benchmarks\fasta\HYE_human_yeast_ecoli_reviewed.fasta ^
-    --cohort-dir W:\benchmarks\hye_PXD046444\out_rtdia_libfree ^
-    --diann-pg W:\benchmarks\hye_PXD046444\out_diann22\report.pg_matrix.tsv
+  python benchmarks/bench_hye_ablation.py \
+    --fasta ./hye_demo/HYE_reviewed.fasta \
+    --cohort-dir ./hye_demo/out_search \
+    --out-dir ./hye_demo/ablation
 
   # Part B (K0 vs K1 vs K1-NoMS1 on identical library):
-  W:\rtdia_env\python.exe benchmarks\bench_hye_ablation.py ^
-    --fasta W:\benchmarks\fasta\HYE_human_yeast_ecoli_reviewed.fasta ^
-    --run-k0-k1 --skip-part-a ^
-    --raw-dir W:\benchmarks\hye_PXD046444\raw ^
-    --speclib W:\benchmarks\hye_PXD046444\out_rtdia_libfree\rtdia_empirical.parquet ^
-    --k1-cohort-dir W:\benchmarks\hye_PXD046444\out_rtdia_libfree ^
-    --out-dir W:\benchmarks\hye_PXD046444\ablation_k0_k1 ^
-    --diann-pg W:\benchmarks\hye_PXD046444\out_diann22\report.pg_matrix.tsv
+  python benchmarks/bench_hye_ablation.py \
+    --fasta ./hye_demo/HYE_reviewed.fasta \
+    --run-k0-k1 --skip-part-a \
+    --raw-dir ./hye_demo/raw \
+    --speclib ./hye_demo/rtdia_empirical.parquet \
+    --k1-cohort-dir ./hye_demo/out_search \
+    --out-dir ./hye_demo/ablation_k0_k1
 """
 
 from __future__ import annotations

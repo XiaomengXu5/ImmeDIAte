@@ -3,7 +3,7 @@
 # Licensed under the MIT + NO CLAUDE License (MITNC-1.0). See LICENSE for details.
 
 r"""
-Phase 2.2 — MCP Gold-Standard 3-Species HYE Ground-Truth Quantitative Accuracy &
+3-Species HYE Ground-Truth Quantitative Accuracy &
 Ratio-Compression Auditor (e.g. PXD046444, Guzman/Olsen Nature Biotechnology 2024).
 
 Explicitly guards against low-CV artifacts (ratio compression, low-abundance shrinkage,
@@ -21,11 +21,10 @@ and Strictly Shared-Protein (head-to-head) metrics across all supplied tools:
      (True Positives = YEAST + ECOLI; True Negatives = HUMAN 1:1).
 
 Usage (Windows CMD):
-  W:\rtdia_env\python.exe benchmarks\audit_hye_quant.py ^
-    --fasta W:\benchmarks\fasta\HYE_human_yeast_ecoli_reviewed.fasta ^
-    --method RT-GPU-DIA=W:\benchmarks\hye_PXD046444\out_rtdia\rtdia_hye.pg_matrix.tsv ^
-    --method DIA-NN=W:\benchmarks\hye_PXD046444\out_diann\report.pg_matrix.tsv ^
-    --tsv-out W:\benchmarks\hye_PXD046444\hye_quant_audit.tsv
+  python benchmarks/audit_hye_quant.py \
+    --fasta ./hye_demo/HYE_reviewed.fasta \
+    --method ImmeDIAte=./hye_demo/out_search/immediate_hye.pg_matrix.tsv \
+    --tsv-out ./hye_demo/hye_quant_audit.tsv
 """
 
 from __future__ import annotations
@@ -663,7 +662,7 @@ def _flatten_summary_row(label: str, scope: str, res: Dict[str, object]) -> Dict
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="MCP Gold-Standard 3-Species HYE Ground-Truth Quantitative Accuracy & Ratio-Compression Auditor"
+        description="ImmeDIAte 3-Species HYE Ground-Truth Quantitative Accuracy & Ratio-Compression Auditor"
     )
     parser.add_argument("--fasta", default=None, help="Combined reviewed HYE UniProt FASTA path")
     parser.add_argument("--human-fasta", default=None, help="Optional separate Human FASTA")

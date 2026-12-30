@@ -27,7 +27,7 @@ interface FolderBrowserModalProps {
 export const FolderBrowserModal: React.FC<FolderBrowserModalProps> = ({
   open,
   title = 'Open ImmeDIAte Cohort Directory',
-  subtitle = 'Browse server folders (Windows W:\\, NAS, or local directories). No raw files are uploaded.',
+  subtitle = 'Browse server folders (local drives, NAS, or mounted directories). No raw files are uploaded.',
   mode = 'cohort',
   fileExts = ['.parquet', '.fasta', '.fa'],
   initialPath,
