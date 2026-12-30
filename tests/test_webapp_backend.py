@@ -43,6 +43,19 @@ class TestIonAnnotator(unittest.TestCase):
         self.assertEqual(labels[2], "F3")
 
 
+try:
+    import fastapi  # noqa: F401
+    import httpx  # noqa: F401
+
+    HAS_FASTAPI = True
+except ImportError:
+    HAS_FASTAPI = False
+
+
+@unittest.skipUnless(
+    HAS_FASTAPI,
+    "Optional web dependencies (fastapi/httpx) not installed; install webapp/requirements-web.txt to run Web API tests",
+)
 class TestWebAppBackendEndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
