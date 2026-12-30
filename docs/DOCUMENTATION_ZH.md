@@ -122,9 +122,9 @@ immediate web --port 8080 --demo
 
 ## 4. 预建谱图库说明与来源（GitHub Releases `v2.2.0`）
 
-我们在 [**GitHub Releases (`v2.2.0`)**](https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/v2.2.0) 挂好了两份可直接下载的 `.parquet` 谱图库（不放在 git 代码树里，避免拉仓库变慢）：
+我们在 [**GitHub Releases (`v2.2.0`)**](https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/2.2.0) 挂好了两份可直接下载的 `.parquet` 谱图库（不放在 git 代码树里，避免拉仓库变慢）：
 
-### 4.1 [`hye_PXD046444_empirical.parquet.zip`](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/v2.2.0/hye_PXD046444_empirical.parquet.zip)（公开 6 针 HYE 实测经验库）
+### 4.1 [`hye_PXD046444_empirical.parquet.zip`](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/2.2.0/hye_PXD046444_empirical.parquet.zip)（公开 6 针 HYE 实测经验库）
 - **用途**：供新用户在公开数据上 1 分钟体验高速有库搜库，并复现三物种真值定量准确度（解压得 `rtdia_empirical.parquet`）。
 - **如何得到（完整溯源）**：
   - 原始数据：PRIDE 公开 6 针 Orbitrap Astral 30 分钟 HYE `.raw` 文件（**`PXD046444`**：`E10H50Y40_01..03.raw` 与 `E40H50Y10_01..03.raw`）。
@@ -142,7 +142,7 @@ immediate web --port 8080 --demo
     ```
 - **怎么运行**：解压后直接把 `rtdia_empirical.parquet` 传给 `immediate search --speclib ./hye_demo/rtdia_empirical.parquet --rt-half-win 45.0 ...`（见下文路线 1）。
 
-### 4.2 [`human_uniprot_2026_predicted.parquet.zip`](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/v2.2.0/human_uniprot_2026_predicted.parquet.zip)（人类 UniProt 全库预测谱图库）
+### 4.2 [`human_uniprot_2026_predicted.parquet.zip`](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/2.2.0/human_uniprot_2026_predicted.parquet.zip)（人类 UniProt 全库预测谱图库）
 - **用途**：人类 DIA 用户下载后**无需安装 `peptdeep`，直接省掉 10 分钟 GPU 建库时间**。包含 `2,673,346` 条前体（`296.5 MB` ZSTD 压缩，解压得 `predicted_lib.parquet`），适用于任意液相梯度。
 - **如何得到（完整溯源）**：
   - 原始序列库：UniProtKB Reviewed 人类 Swiss-Prot FASTA（`23,779` 条蛋白）。

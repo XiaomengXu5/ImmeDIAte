@@ -25,12 +25,12 @@
 
 ## 预建谱图库下载（GitHub Releases `v2.2.0`）
 
-现成的 `.parquet` 谱图库托管在 [**GitHub Releases (`v2.2.0`)**](https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/v2.2.0)（下载后解压即可）：
+现成的 `.parquet` 谱图库托管在 [**GitHub Releases (`v2.2.0`)**](https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/2.2.0)（下载后解压即可）：
 
 | 发布附件 | 类型 | 大小 | 推荐用法 |
 | :--- | :--- | :---: | :--- |
-| [**`hye_PXD046444_empirical.parquet.zip`**](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/v2.2.0/hye_PXD046444_empirical.parquet.zip) | 实测经验库（公开 6 针 HYE） | `24 MB` | 解压（`rtdia_empirical.parquet`）→ `immediate search` |
-| [**`human_uniprot_2026_predicted.parquet.zip`**](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/v2.2.0/human_uniprot_2026_predicted.parquet.zip) | 人类全库预测库（`267 万`前体） | `295 MB` | 解压（`predicted_lib.parquet`）→ `immediate build-lib` |
+| [**`hye_PXD046444_empirical.parquet.zip`**](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/2.2.0/hye_PXD046444_empirical.parquet.zip) | 实测经验库（公开 6 针 HYE） | `24 MB` | 解压（`rtdia_empirical.parquet`）→ `immediate search` |
+| [**`human_uniprot_2026_predicted.parquet.zip`**](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/2.2.0/human_uniprot_2026_predicted.parquet.zip) | 人类全库预测库（`267 万`前体） | `295 MB` | 解压（`predicted_lib.parquet`）→ `immediate build-lib` |
 
 <details>
 <summary><b>展开查看这两个库的详细来源与生成命令</b></summary>

@@ -122,9 +122,9 @@ immediate web --port 8080 --demo
 
 ## 4. Pre-Built Libraries (GitHub Releases `v2.2.0`)
 
-Two ready-to-use `.parquet` spectral libraries are provided on [**GitHub Releases (`v2.2.0`)**](https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/v2.2.0):
+Two ready-to-use `.parquet` spectral libraries are provided on [**GitHub Releases (`v2.2.0`)**](https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/2.2.0):
 
-### 4.1 [`hye_PXD046444_empirical.parquet.zip`](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/v2.2.0/hye_PXD046444_empirical.parquet.zip) (Public 6-Run HYE Empirical Library)
+### 4.1 [`hye_PXD046444_empirical.parquet.zip`](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/2.2.0/hye_PXD046444_empirical.parquet.zip) (Public 6-Run HYE Empirical Library)
 - **Purpose**: 1-minute quick start and ground-truth quantification verification on public Orbitrap Astral data (unzips to `rtdia_empirical.parquet`).
 - **How it was generated**:
   - Input raw runs: 6 public Orbitrap Astral 30-min HYE runs from PRIDE **`PXD046444`** (`20230324_OLEP08_200ng_30min_E10H50Y40_180K_2Th3p5ms_01..03.raw` and `E40H50Y10_01..03.raw`).
@@ -142,7 +142,7 @@ Two ready-to-use `.parquet` spectral libraries are provided on [**GitHub Release
     ```
 - **How to run it**: Unzip and pass `rtdia_empirical.parquet` directly to `immediate search --speclib ./hye_demo/rtdia_empirical.parquet --rt-half-win 45.0 ...` (see Workflow 1 below).
 
-### 4.2 [`human_uniprot_2026_predicted.parquet.zip`](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/v2.2.0/human_uniprot_2026_predicted.parquet.zip) (Pre-Predicted Human Swiss-Prot Library)
+### 4.2 [`human_uniprot_2026_predicted.parquet.zip`](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/2.2.0/human_uniprot_2026_predicted.parquet.zip) (Pre-Predicted Human Swiss-Prot Library)
 - **Purpose**: Lets human DIA users **skip installing `peptdeep` and skip 10-minute GPU prediction**. Contains `2,673,346` predicted precursors (`296.5 MB` ZSTD Parquet; unzips to `predicted_lib.parquet`) ready for chunked empirical distillation on any LC gradient.
 - **How it was generated**:
   - Input FASTA: UniProtKB Reviewed *Homo sapiens* Swiss-Prot proteome (`23,779` accessions).

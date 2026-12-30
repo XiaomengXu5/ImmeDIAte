@@ -25,12 +25,12 @@
 
 ## Pre-Built Libraries (GitHub Releases `v2.2.0`)
 
-Ready-to-use `.parquet` spectral libraries are hosted on [**GitHub Releases (`v2.2.0`)**](https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/v2.2.0) (unzip after download):
+Ready-to-use `.parquet` spectral libraries are hosted on [**GitHub Releases (`v2.2.0`)**](https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/2.2.0) (unzip after download):
 
 | Release Asset | Type | Size | Recommended Use |
 | :--- | :--- | :---: | :--- |
-| [**`hye_PXD046444_empirical.parquet.zip`**](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/v2.2.0/hye_PXD046444_empirical.parquet.zip) | Empirical (public 6-run HYE) | `24 MB` | Unzip (`rtdia_empirical.parquet`) → `immediate search` |
-| [**`human_uniprot_2026_predicted.parquet.zip`**](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/v2.2.0/human_uniprot_2026_predicted.parquet.zip) | Pre-Predicted Human (`2.67M` precs) | `295 MB` | Unzip (`predicted_lib.parquet`) → `immediate build-lib` |
+| [**`hye_PXD046444_empirical.parquet.zip`**](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/2.2.0/hye_PXD046444_empirical.parquet.zip) | Empirical (public 6-run HYE) | `24 MB` | Unzip (`rtdia_empirical.parquet`) → `immediate search` |
+| [**`human_uniprot_2026_predicted.parquet.zip`**](https://github.com/XiaomengXu5/ImmeDIAte/releases/download/2.2.0/human_uniprot_2026_predicted.parquet.zip) | Pre-Predicted Human (`2.67M` precs) | `295 MB` | Unzip (`predicted_lib.parquet`) → `immediate build-lib` |
 
 <details>
 <summary><b>How these libraries were generated (exact provenance &amp; commands)</b></summary>
