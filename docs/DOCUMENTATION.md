@@ -393,6 +393,4 @@ See [`webapp/README.md`](../webapp/README.md) and [`webapp/USER_GUIDE.md`](../we
 
 ## 12. License (`MITNC-1.0`) & Third-Party Notices
 
-Copyright (c) 2026 Xiaomeng Xu.
-
 ImmeDIAte is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`, `SPDX-License-Identifier: LicenseRef-MITNC-1.0`)** — see [`LICENSE`](../LICENSE) and [`NOTICE`](../NOTICE) for full terms. External dependencies remain governed by their respective licenses.
