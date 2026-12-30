@@ -1,10 +1,19 @@
-# ImmeDIAte（`v2.2`）
+<p align="center">
+  <img src="docs/assets/immediate_logo.png" alt="ImmeDIAte Logo" width="440" />
+</p>
 
-**消费级 GPU 加速、采样感知鲁棒定量与可解释 DIA 蛋白质组学引擎**
+<p align="center">
+  <strong>消费级 GPU 加速、采样感知鲁棒定量与可解释 DIA 蛋白质组学引擎</strong>
+</p>
 
-[English](README.md) | **中文** | [Full Documentation (EN)](docs/DOCUMENTATION.md) | [完整使用文档 (中文)](docs/DOCUMENTATION_ZH.md)
+<p align="center">
+  <a href="README.md">English</a> | <strong>中文</strong> | <a href="docs/DOCUMENTATION.md">Full Documentation (EN)</a> | <a href="docs/DOCUMENTATION_ZH.md">完整使用文档 (中文)</a>
+</p>
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0%20(MIT%20%2B%20No%20Claude)-blue.svg)](LICENSE)
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0%20(MIT%20%2B%20No%20Claude)-blue.svg" alt="License: MITNC-1.0" /></a>
+  <a href="https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/2.2.0"><img src="https://img.shields.io/badge/Release-v2.2.0-0D9488.svg" alt="Release v2.2.0" /></a>
+</p>
 
 **ImmeDIAte**（`rtdia`）是一款干净构建的 GPU 原生数据非依赖采集（DIA）蛋白质组学引擎，可在单张消费级工作站显卡（如 NVIDIA RTX 3060 12 GB）上端到端完成 **谱图库预测、实测经验库蒸馏、高速有库队列搜库、零重读跨针 MBR、鲁棒蛋白定量（`SEB-Huber-BTF`）与离线色谱可视化**。
 

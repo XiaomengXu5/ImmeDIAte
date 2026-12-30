@@ -1,10 +1,19 @@
-# ImmeDIAte (`v2.2`)
+<p align="center">
+  <img src="docs/assets/immediate_logo.png" alt="ImmeDIAte Logo" width="440" />
+</p>
 
-**GPU-Accelerated, Sampling-Aware Robust Quantification & Explainable Cohort Engine for DIA Proteomics**
+<p align="center">
+  <strong>GPU-Accelerated, Sampling-Aware Robust Quantification &amp; Explainable Cohort Engine for DIA Proteomics</strong>
+</p>
 
-**English** | [中文](README_zh.md) | [Full Documentation (EN)](docs/DOCUMENTATION.md) | [完整使用文档 (中文)](docs/DOCUMENTATION_ZH.md)
+<p align="center">
+  <strong>English</strong> | <a href="README_zh.md">中文</a> | <a href="docs/DOCUMENTATION.md">Full Documentation (EN)</a> | <a href="docs/DOCUMENTATION_ZH.md">完整使用文档 (中文)</a>
+</p>
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0%20(MIT%20%2B%20No%20Claude)-blue.svg)](LICENSE)
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0%20(MIT%20%2B%20No%20Claude)-blue.svg" alt="License: MITNC-1.0" /></a>
+  <a href="https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/2.2.0"><img src="https://img.shields.io/badge/Release-v2.2.0-0D9488.svg" alt="Release v2.2.0" /></a>
+</p>
 
 **ImmeDIAte** (`rtdia`) is a GPU-native, clean-room Data-Independent Acquisition (DIA) proteomics engine designed to run **spectral library prediction, empirical library distillation, fast library-based cohort search, zero-reread joint Match-Between-Runs (MBR), robust protein quantification (`SEB-Huber-BTF`), and offline chromatographic visualization** on a single consumer workstation GPU (e.g., NVIDIA RTX 3060 12 GB).
 
