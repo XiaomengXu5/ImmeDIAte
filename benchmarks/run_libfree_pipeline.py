@@ -59,8 +59,9 @@ def decode_raw_to_csrbin(
     if not decoder_dll.is_file():
         raise FileNotFoundError(
             f"Compiled Raw2Csr.dll not found at: {decoder_dll}\n"
-            "Build the .NET 8 RAW decoder first:\n"
-            "  dotnet build decoder/Raw2Csr.csproj -c Release\n"
+            "Fetch Thermo RawFileReader NuGet packages and build the .NET 8 RAW decoder first:\n"
+            "  Windows: powershell -ExecutionPolicy Bypass -File scripts\\windows_bootstrap.ps1\n"
+            "  Linux  : bash scripts/cloud_bootstrap.sh\n"
             "(Or pass --decoder-dll <path/to/Raw2Csr.dll> if compiled elsewhere.)"
         )
     t0 = time.perf_counter()
