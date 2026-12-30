@@ -199,8 +199,6 @@ immediate web --host 0.0.0.0 --port 8080 --cohort ./my_cohort/out
 
 ## License
 
-Copyright (c) 2026 Xiaomeng Xu.
-
 ImmeDIAte is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`)** (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`) — permissive MIT-style terms for everyone except Excluded Parties as defined in Section 2 of [`LICENSE`](LICENSE) (see also [`NOTICE`](NOTICE)).
 
 Thermo `RawFileReader` assemblies are retrieved via official NuGet packages at build time and are not redistributed in this repository.
