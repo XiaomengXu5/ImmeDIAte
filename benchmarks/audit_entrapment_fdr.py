@@ -36,7 +36,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "engine"))
 sys.path.insert(0, str(REPO_ROOT))
 
-from benchmarks.audit_cohort_vs_diann import canonical_run_stem  # noqa: E402
+def canonical_run_stem(col_name: str) -> str:
+    """Strip directory prefix and trailing `.raw` suffix from matrix run column headers."""
+    p = col_name.replace("\\", "/").split("/")[-1]
+    if p.lower().endswith(".raw"):
+        p = p[:-4]
+    return p
 from rtdia.predict_lib import parse_fasta  # noqa: E402
 from rtdia.scoring import compute_picked_protein_fdr, compute_tdc_qvalues  # noqa: E402
 from rtdia.search_libfree import load_pass1_result_npz  # noqa: E402
