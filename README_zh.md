@@ -199,8 +199,6 @@ immediate web --host 0.0.0.0 --port 8080 --cohort ./my_cohort/out
 
 ## 许可协议
 
-Copyright (c) 2026 Xiaomeng Xu.
-
 本项目采用 **MIT + NO CLAUDE License (`MITNC-1.0`)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）发布——除 [`LICENSE`](LICENSE) 第 2 条定义的受排除方（Excluded Parties）外，对其他所有用户均按宽松 MIT 条款开放使用（另见 [`NOTICE`](NOTICE)）。
 
 Thermo `RawFileReader` 组件在构建时从官方 NuGet 自动获取，不在本仓库中再分发。
