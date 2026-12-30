@@ -56,6 +56,13 @@ def decode_raw_to_csrbin(
     decoder_dll: Path,
     threads: int = 16,
 ) -> float:
+    if not decoder_dll.is_file():
+        raise FileNotFoundError(
+            f"Compiled Raw2Csr.dll not found at: {decoder_dll}\n"
+            "Build the .NET 8 RAW decoder first:\n"
+            "  dotnet build decoder/Raw2Csr.csproj -c Release\n"
+            "(Or pass --decoder-dll <path/to/Raw2Csr.dll> if compiled elsewhere.)"
+        )
     t0 = time.perf_counter()
     cmd = [
         "dotnet",
@@ -68,7 +75,7 @@ def decode_raw_to_csrbin(
         str(threads),
         "--accept-thermo-license",
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise RuntimeError(
             f"Raw2Csr failed on {raw_path.name} (code {proc.returncode}):\n{proc.stdout}\n{proc.stderr}"

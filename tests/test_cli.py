@@ -58,6 +58,8 @@ class TestImmediateCLI(unittest.TestCase):
             [sys.executable, "-m", "rtdia.cli", "predict-lib", "--help"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             cwd=str(REPO_ROOT),
             env=env,
         )

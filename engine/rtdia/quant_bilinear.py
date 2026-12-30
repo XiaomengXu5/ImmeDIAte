@@ -234,13 +234,14 @@ def _solve_huber_irls_csr_torch(
     pg_has_rel = t_per_pg_any > 0.0
 
     # 1. Exact O(M * R) Connected Components via Segmented Bipartite Min-Label Propagation
-    # Fixed 6 rounds without per-step GPU->CPU `torch.equal` host sync stalls (covers diameter <= 12)
+    # Runs up to `n_runs` hops (guarantees exact single-root pinning for arbitrary chain diameters)
+    # with convergence early exit once labels stabilize (2-4 hops on typical dense DIA cohorts).
     inf_id = n_runs + 1
     run_idx = torch.arange(n_runs, device=dev, dtype=torch.int32).unsqueeze(0).expand(bsz, n_runs)
     comp_id = torch.where(run_active, run_idx, torch.full_like(run_idx, inf_id))
     t_pg_2d = t_pg.unsqueeze(1).expand(m_cnt, n_runs)
-    max_prop = min(n_runs, 16)
-    for step_cc in range(max_prop):
+    cc_hops = 0
+    for step_cc in range(n_runs):
         t_min = torch.where(m_rel, comp_id[t_pg], inf_id).amin(dim=1, keepdim=True)
         cand_r = torch.where(m_rel, t_min.expand(m_cnt, n_runs), inf_id)
         nxt = comp_id.scatter_reduce(0, t_pg_2d, cand_r, reduce="amin", include_self=True)
@@ -248,6 +249,12 @@ def _solve_huber_irls_csr_torch(
             comp_id = nxt
             break
         comp_id = nxt
+        cc_hops = step_cc + 1
+
+    # Diameter-adaptive PCG iteration ceilings: bit-identical on dense cohorts (cc_hops <= 3),
+    # while guaranteeing full Krylov convergence on sparse long-chain graphs (diameter > 3).
+    cg_init_eff = n_cg_init if cc_hops <= 3 else max(n_cg_init, min(n_runs, 2 * cc_hops + 8))
+    cg_step_eff = n_cg_step if cc_hops <= 3 else max(n_cg_step, min(n_runs, cc_hops + 8))
 
     is_root = run_active & (comp_id == run_idx)
     free_mask = r_has_rel & (~is_root)
@@ -284,7 +291,7 @@ def _solve_huber_irls_csr_torch(
     W0 = torch.where(m_rel, w_base0 * pw_cell, 0.0)
     p_zero = torch.zeros((bsz, n_runs), device=dev, dtype=torch.float32)
     p, alpha = _schur_pcg_csr_torch(
-        log_y, W0, t_pg, bsz, free_mask, p_zero, n_cg_steps=(n_cg_init if use_huber_loss else max(n_cg_init, 24))
+        log_y, W0, t_pg, bsz, free_mask, p_zero, n_cg_steps=(cg_init_eff if use_huber_loss else max(cg_init_eff, 24))
     )
 
     if use_huber_loss:
@@ -299,7 +306,7 @@ def _solve_huber_irls_csr_torch(
             g_sc = torch.exp(log_sc_sum / eff_t_per_pg.clamp(min=1.0)).clamp(0.04, 0.60)
             u0 = torch.clamp((huber_delta * g_sc[t_pg]).unsqueeze(1) / err0.abs().clamp(min=1e-6), max=1.0)
             W0 = torch.where(m_rel, w_base0 * pw_cell * u0, 0.0)
-            p, alpha = _schur_pcg_csr_torch(log_y, W0, t_pg, bsz, free_mask, p, n_cg_steps=n_cg_step)
+            p, alpha = _schur_pcg_csr_torch(log_y, W0, t_pg, bsz, free_mask, p, n_cg_steps=cg_step_eff)
 
     # 3. Initial Smyth (2004) Log-Variance Empirical-Bayes Scale + Physical Poisson Floor
     w_col0 = torch.zeros((bsz, n_runs), device=dev, dtype=torch.float32)
@@ -348,7 +355,7 @@ def _solve_huber_irls_csr_torch(
                     q = z_abs / 3.5
                     u = u / (1.0 + q * q)
                 W = torch.where(m_rel, w_t.unsqueeze(1) * pw_cell * u, 0.0)
-            p, alpha = _schur_pcg_csr_torch(log_y, W, t_pg, bsz, free_mask, p, n_cg_steps=n_cg_step)
+            p, alpha = _schur_pcg_csr_torch(log_y, W, t_pg, bsz, free_mask, p, n_cg_steps=cg_step_eff)
 
         if outer < n_outer - 1:
             err = torch.where(m_rel, log_y - alpha.unsqueeze(1) - p[t_pg], 0.0)
@@ -526,7 +533,8 @@ def _solve_huber_irls_csr_numpy(
     inf_id = n_runs + 1
     run_idx = np.broadcast_to(np.arange(n_runs, dtype=np.int32)[None, :], (bsz, n_runs))
     comp_id = np.where(run_active, run_idx, inf_id).copy()
-    for _ in range(n_runs):
+    cc_hops = 0
+    for step_cc in range(n_runs):
         t_min = np.where(m_rel, comp_id[t_pg], inf_id).min(axis=1, keepdims=True)
         cand_r = np.where(m_rel, t_min, inf_id)
         nxt = comp_id.copy()
@@ -534,6 +542,10 @@ def _solve_huber_irls_csr_numpy(
         if np.array_equal(nxt, comp_id):
             break
         comp_id = nxt
+        cc_hops = step_cc + 1
+
+    cg_init_eff = n_cg_init if cc_hops <= 3 else max(n_cg_init, min(n_runs, 2 * cc_hops + 8))
+    cg_step_eff = n_cg_step if cc_hops <= 3 else max(n_cg_step, min(n_runs, cc_hops + 8))
 
     is_root = run_active & (comp_id == run_idx)
     free_mask = r_has_rel & (~is_root)
@@ -568,7 +580,7 @@ def _solve_huber_irls_csr_numpy(
     W0 = np.where(m_rel, w_base0 * pw_cell, 0.0).astype(np.float32)
     p_zero = np.zeros((bsz, n_runs), dtype=np.float32)
     p, alpha = _schur_pcg_csr_numpy(
-        log_y, W0, t_pg, bsz, free_mask, p_zero, n_cg_steps=(n_cg_init if use_huber_loss else max(n_cg_init, 24))
+        log_y, W0, t_pg, bsz, free_mask, p_zero, n_cg_steps=(cg_init_eff if use_huber_loss else max(cg_init_eff, 24))
     )
 
     if use_huber_loss:
@@ -579,7 +591,7 @@ def _solve_huber_irls_csr_numpy(
             g_sc = np.clip(np.exp(log_sc_sum / np.maximum(eff_t_per_pg, 1.0)), 0.04, 0.60).astype(np.float32)
             u0 = np.minimum((huber_delta * g_sc[t_pg])[:, None] / np.maximum(np.abs(err0), 1e-6), 1.0)
             W0 = np.where(m_rel, w_base0 * pw_cell * u0, 0.0).astype(np.float32)
-            p, alpha = _schur_pcg_csr_numpy(log_y, W0, t_pg, bsz, free_mask, p, n_cg_steps=n_cg_step)
+            p, alpha = _schur_pcg_csr_numpy(log_y, W0, t_pg, bsz, free_mask, p, n_cg_steps=cg_step_eff)
 
     w_col0 = np.zeros((bsz, n_runs), dtype=np.float32)
     np.add.at(w_col0, t_pg, W0)
@@ -624,7 +636,7 @@ def _solve_huber_irls_csr_numpy(
                     q = z_abs / 3.5
                     u = u / (1.0 + q * q)
                 W = np.where(m_rel, w_t[:, None] * pw_cell * u, 0.0).astype(np.float32)
-            p, alpha = _schur_pcg_csr_numpy(log_y, W, t_pg, bsz, free_mask, p, n_cg_steps=n_cg_step)
+            p, alpha = _schur_pcg_csr_numpy(log_y, W, t_pg, bsz, free_mask, p, n_cg_steps=cg_step_eff)
 
         if outer < n_outer - 1:
             err = np.where(m_rel, log_y - alpha[:, None] - p[t_pg], 0.0)

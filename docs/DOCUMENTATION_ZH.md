@@ -340,7 +340,7 @@ immediate search \
 
 ## 8. 核心算法组件说明
 
-1. **采样感知零溢出 Triton 核（`K1`，`triton_kernels.py`）**：64 寄存器、零溢出 `[16×16]` 两趟 GPU 核，结合扫描间隔归一化（`dt`）MS2 梯形积分、顶点居中 7 扫 Orbitrap MS1 同位素积分与闭式留一法（LOO）单位范数共洗脱 Pearson $r_f^{\text{LOO}}$。
+1. **采样感知零溢出 Triton 核（`K1`，`triton_kernels.py`）**：64 寄存器、零溢出 `[16×16]` 两趟 GPU 核，结合经本针中位步长归一化的居中扫描间隔加权（Voronoi）MS2 积分、顶点居中 7 扫非均匀梯形 Orbitrap MS1 同位素积分，以及闭式留一法（LOO）单位范数共洗脱 Pearson $r_f^{\text{LOO}}$。
 2. **双维度校准与残差 MLP 打分（`calibration.py`、`scoring.py`）**：2D RANSAC + PAVA 保序 RT 校准、MS1/MS2 质量偏差校准、序列分组 3 折无界残差 GPU MLP、折间诱饵尾部校准、2D 哈希对称共洗脱竞争与独立 1% 前体 / Picked-Protein FDR。
 3. **零重读 Joint Pass-2 MBR（`joint_mbr.py`、`stage2_cohort.py`）**：构建全队列共识 iRT 映射，在缓存 Top-3 目标/诱饵候选上两轮交叉验证联合打分，联合 $q \le 0.01$ 与局部 $\text{PEP} \le 0.12$ 双重门控。
 4. **鲁棒加性联合定量（`SEB-Huber-BTF`，`quant_bilinear.py`）**：统一建模 MS2 碎片与 MS1 母离子信号，融合连续共洗脱软先验、Smyth 经验贝叶斯精度权重与学生化 Huber-IRLS + Cauchy 精修，GPU 批量 Flat-CSR Schur 补 PCG 求解。

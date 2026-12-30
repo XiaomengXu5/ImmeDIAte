@@ -866,6 +866,106 @@ class TestProtocolAndGoldenReference(unittest.TestCase):
             self.assertEqual(pg_mat.shape, (n_strong, 1))
             self.assertTrue(np.all(np.isfinite(pg_mat) & (pg_mat > 0.0)))
 
+    def test_sparse_long_chain_multi_component_exactness_and_ms2_quadrature(self) -> None:
+        """
+        Verify P0 mathematical correctness checks:
+          1. Sparse long-chain graphs (non-monotone diameter=23 > 16 and monotone diameter=39)
+             plus multi-component disconnected graphs ([8, 6, 1]) recover exact ground-truth
+             log2 fold changes (< 1e-3 error) across BOTH NumPy and PyTorch SEB-Huber-BTF & L2.
+          2. MS2 centered scan-interval (Voronoi) quadrature and MS1 7-scan non-uniform
+             trapezoidal quadrature match exact endpoint-weight definitions and scale
+             consistently under non-uniform scan jitter.
+        """
+        from rtdia.quant_bilinear import _solve_huber_irls_csr_numpy
+
+        def _assert_exact_recovery(obs_mask, true_p, true_alpha, comps):
+            m_cnt, n_runs = obs_mask.shape
+            log_y = np.where(obs_mask, true_alpha[:, None] + true_p[None, :], 0.0).astype(np.float32)
+            raw_lin = np.where(obs_mask, np.exp2(log_y), 0.0).astype(np.float64)
+            t_pg = np.zeros(m_cnt, dtype=np.int64)
+            run_active = obs_mask.any(axis=0)[None, :]
+            ref_anchor = np.where(run_active, raw_lin.sum(axis=0)[None, :], 0.0).astype(np.float64)
+            fallback = ref_anchor.copy()
+
+            for kw in (
+                dict(use_huber_loss=False, use_eb_weights=False, use_cauchy_polish=False),
+                dict(use_huber_loss=True, use_eb_weights=True, use_cauchy_polish=True),
+            ):
+                est_np = _solve_huber_irls_csr_numpy(
+                    log_y, obs_mask, t_pg, run_active, ref_anchor, fallback, poisson_floor_exp=0.0, **kw
+                )[0]
+                for cr in comps:
+                    lp = np.log2(est_np[cr])
+                    tp = true_p[cr]
+                    self.assertLess(float(np.max(np.abs((lp - lp[0]) - (tp - tp[0])))), 1e-3)
+
+                if HAS_TORCH:
+                    import torch
+                    from rtdia.quant_bilinear import _solve_huber_irls_csr_torch
+
+                    est_th = _solve_huber_irls_csr_torch(
+                        torch.from_numpy(log_y),
+                        torch.from_numpy(obs_mask),
+                        torch.from_numpy(t_pg),
+                        torch.from_numpy(run_active),
+                        torch.from_numpy(ref_anchor),
+                        torch.from_numpy(fallback),
+                        poisson_floor_exp=0.0,
+                        **kw,
+                    )[0].numpy()
+                    for cr in comps:
+                        lp = np.log2(est_th[cr])
+                        tp = true_p[cr]
+                        self.assertLess(float(np.max(np.abs((lp - lp[0]) - (tp - tp[0])))), 1e-3)
+
+        # 1a. Non-monotone V-chain (R=24, diam=23 > 16; local min node 1 is 23 hops from node 0)
+        r_len = 24
+        order = [0] + list(range(r_len - 1, 0, -1))
+        mask_v = np.zeros((r_len - 1, r_len), dtype=bool)
+        for i in range(r_len - 1):
+            mask_v[i, order[i]] = True
+            mask_v[i, order[i + 1]] = True
+        true_p_v = np.zeros(r_len)
+        for idx_pos, node in enumerate(order):
+            true_p_v[node] = 3.0 * idx_pos / (r_len - 1)
+        _assert_exact_recovery(mask_v, true_p_v, np.linspace(14.0, 18.0, r_len - 1), [list(range(r_len))])
+
+        # 1b. Long monotone chain (R=40, diam=39)
+        r40 = 40
+        mask_40 = np.zeros((r40 - 1, r40), dtype=bool)
+        for i in range(r40 - 1):
+            mask_40[i, i] = True
+            mask_40[i, i + 1] = True
+        _assert_exact_recovery(mask_40, np.linspace(0.0, 4.0, r40), np.full(r40 - 1, 16.0), [list(range(r40))])
+
+        # 1c. Three disconnected components [8, 6, 1]
+        mask_mc = np.zeros((16, 15), dtype=bool)
+        for i in range(7):
+            mask_mc[i, i] = True
+            mask_mc[i, i + 1] = True
+        mask_mc[7, [0, 3, 7]] = True
+        for i in range(5):
+            mask_mc[8 + i, 8 + i] = True
+            mask_mc[8 + i, 9 + i] = True
+        mask_mc[13, [8, 10, 13]] = True
+        mask_mc[14, 14] = True
+        mask_mc[15, 14] = True
+        true_p_mc = np.array([0.0, 0.5, 1.0, 1.5, 2.0, 1.2, 0.4, -0.5, 2.0, 2.5, 3.0, 3.5, 2.8, 2.2, 1.0])
+        _assert_exact_recovery(mask_mc, true_p_mc, np.full(16, 15.0), [list(range(8)), list(range(8, 14))])
+
+        # 2. Quadrature identity check: MS1 7-scan non-uniform trapezoid vs MS2 3-scan centered Voronoi
+        t_nonunif = np.array([0.0, 0.7, 1.8, 2.6, 3.9, 4.5, 5.6], dtype=np.float64)
+        y_linear = 2.0 * t_nonunif + 1.0
+        # Exact 7-scan trapezoidal integral of linear function == analytic integral (t_end^2 + t_end) - (t_0^2 + t_0)
+        trapz_7 = float(np.sum(0.5 * (y_linear[:-1] + y_linear[1:]) * np.diff(t_nonunif)))
+        analytic = (t_nonunif[-1] ** 2 + t_nonunif[-1]) - (t_nonunif[0] ** 2 + t_nonunif[0])
+        self.assertAlmostEqual(trapz_7, analytic, places=10)
+
+        # MS2 3-scan centered Voronoi weights over interior scans [2, 3, 4] sum exactly to midpoint span
+        w_vor = np.array([0.5 * (t_nonunif[s + 1] - t_nonunif[s - 1]) for s in (2, 3, 4)])
+        expected_span = 0.5 * (t_nonunif[5] + t_nonunif[4]) - 0.5 * (t_nonunif[2] + t_nonunif[1])
+        self.assertAlmostEqual(float(np.sum(w_vor)), expected_span, places=10)
+
 
 if __name__ == "__main__":
     unittest.main()

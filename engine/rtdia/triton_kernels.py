@@ -238,6 +238,12 @@ if HAS_TRITON:
                     obs_int = tl.maximum(obs_int, pk_int)
 
                 if USE_DT_TRAPZ:
+                    # Centered scan-interval-weighted (Voronoi / midpoint) quadrature over the
+                    # integration support `|s - a_k| <= hw`, normalized by run median MS2 dt
+                    # (`inv_median_ms2_dt`). Each scan receives its full local Voronoi width
+                    # `0.5 * (t_{s+1} - t_{s-1})` (equivalently a zero-padded trapezoid over
+                    # `[a_k - hw - 1, a_k + hw + 1]`), NOT endpoint-halved closed trapezoid on
+                    # `[a_k - hw, a_k + hw]`; bucket edges clamp to one-sided span.
                     s_prev = tl.maximum(s_cur - 1, bkt_base)
                     s_next = tl.minimum(s_cur + 1, tl.maximum(bkt_base, bkt_end - 1))
                     rt_prev = tl.load(ms2_rt_ptr + s_prev)
@@ -776,7 +782,8 @@ def compute_inv_median_dt(
 ) -> float:
     """
     Compute `1.0 / median(dt)` across valid intra-bucket positive scan intervals (`< 0.1 ms`).
-    Used to make `dt`-trapezoidal integration dimensionless (`dt_w / run_median_dt`),
+    Used to make `dt`-weighted quadrature dimensionless (`dt_w / run_median_dt`):
+    centered Voronoi quadrature on MS2 and 7-scan non-uniform trapezoidal integration on MS1,
     eliminating within-run AGC cycle jitter WITHOUT introducing run-to-run cycle-time scale drift.
     """
     if rt_tensor.numel() < 2:

@@ -109,6 +109,8 @@ def detect_host_capabilities(config: AppConfig) -> Dict[str, Any]:
                 ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=3,
             )
             if proc.returncode == 0 and proc.stdout.strip():
@@ -479,6 +481,8 @@ class SearchJobManager:
 
             env = dict(os.environ)
             env["PYTHONUNBUFFERED"] = "1"
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["PYTHONUTF8"] = "1"
             existing_pp = env.get("PYTHONPATH", "")
             sep = ";" if os.name == "nt" else ":"
             add_pp = f"{self.config.repo_root / 'engine'}{sep}{self.config.repo_root}"
@@ -491,6 +495,8 @@ class SearchJobManager:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     bufsize=1,
                     env=env,
                 )
