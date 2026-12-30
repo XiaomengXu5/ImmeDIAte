@@ -733,6 +733,23 @@ class TestPhase2LibraryFree(unittest.TestCase):
             _write_hye_tsv(p_unbiased, compression=1.0)
             _write_hye_tsv(p_shrunk, compression=0.70)
 
+            # Verify AlphaDIA-style wide `.parquet` matrix (`pg` column + stem run headers + 0.0 missing)
+            p_alphadia_pq = td_p / "pg.matrix.parquet"
+            ad_data: dict[str, object] = {"pg": pgs}
+            for idx_a, c in enumerate(cols_a):
+                vals = np.exp2(base_l2 + 0.35 + 0.5 * true_l2 + rng.normal(0.0, 0.06, len(pgs)))
+                if idx_a == 0:
+                    vals[0] = 0.0  # single missing cell coded as 0.0 -> still quant (2/3), not full (3/3)
+                ad_data[c[:-4]] = vals
+            for c in cols_b:
+                vals = np.exp2(base_l2 - 0.5 * true_l2 + rng.normal(0.0, 0.06, len(pgs)))
+                ad_data[c[:-4]] = vals
+            pl.DataFrame(ad_data).write_parquet(p_alphadia_pq)
+            res_ad = evaluate_hye_pg_matrix(p_alphadia_pq, acc_map)
+            self.assertEqual(res_ad["n_quant_single_species"], 140)
+            self.assertEqual(res_ad["n_full_single_species"], 139)
+            self.assertGreater(res_ad["anchored_slope"], 0.95)
+
             res_u = evaluate_hye_pg_matrix(p_unbiased, acc_map)
             res_s = evaluate_hye_pg_matrix(p_shrunk, acc_map)
 

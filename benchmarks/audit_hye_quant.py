@@ -60,7 +60,39 @@ META_COLS = {
     "First.Protein.Description",
     "N.Sequences",
     "N.Proteotypic.Sequences",
+    "pg",
+    "protein_group",
+    "pg_master",
+    "genes",
+    "__index_level_0__",
 }
+
+PG_COL_CANDIDATES = (
+    "Protein.Group",
+    "pg",
+    "protein_group",
+    "pg_master",
+    "Protein.Ids",
+    "__index_level_0__",
+)
+
+
+def _normalize_pg_id(pg_str: str) -> str:
+    """Normalize optional UniProt pipe headers (`sp|ACC|NAME`) while leaving bare accession strings intact."""
+    s = pg_str.strip()
+    if "|" not in s:
+        return s
+    toks = []
+    for tok in s.split(";"):
+        t = tok.strip()
+        if not t:
+            continue
+        if "|" in t:
+            parts = t.split("|")
+            if len(parts) >= 2 and parts[1]:
+                t = parts[1].strip()
+        toks.append(t)
+    return ";".join(toks)
 
 SPECIES_ORDER = ("HUMAN", "YEAST", "ECOLI")
 
@@ -142,6 +174,10 @@ def classify_hye_protein_group(pg_str: str, acc_to_sp: Dict[str, str]) -> str:
         acc = tok.strip()
         if not acc:
             continue
+        if "|" in acc:
+            parts = acc.split("|")
+            if len(parts) >= 2 and parts[1]:
+                acc = parts[1].strip()
         sp = acc_to_sp.get(acc)
         if sp is None and "-" in acc:
             # Map UniProt isoform accession (e.g. P12345-2) to canonical P12345
@@ -494,12 +530,40 @@ def load_pg_matrix_for_hye(
     cond_a_regex: str,
     cond_b_regex: str,
 ) -> Tuple[List[str], np.ndarray, np.ndarray, List[str], List[str]]:
-    """Load DIA-NN-compatible `pg_matrix.tsv` and split run columns into Condition A & Condition B."""
-    df = pl.read_csv(pg_path, separator="\t", null_values=["NA", "NaN", "nan", ""], infer_schema_length=10000)
-    if "Protein.Group" not in df.columns:
-        raise ValueError(f"Missing 'Protein.Group' column in {pg_path}")
+    """Load DIA-NN/ImmeDIAte `pg_matrix.tsv` or AlphaDIA `pg.matrix.parquet` and split runs into Cond A & B."""
+    if pg_path.suffix.lower() in (".parquet", ".pq"):
+        df = pl.read_parquet(pg_path)
+    else:
+        df = pl.read_csv(pg_path, separator="\t", null_values=["NA", "NaN", "nan", ""], infer_schema_length=10000)
 
-    run_cols = [c for c in df.columns if c not in META_COLS]
+    pg_col: Optional[str] = None
+    for cand in PG_COL_CANDIDATES:
+        if cand in df.columns:
+            pg_col = cand
+            break
+    if pg_col is None:
+        lower_map = {c.lower(): c for c in df.columns}
+        for cand in PG_COL_CANDIDATES:
+            if cand.lower() in lower_map:
+                pg_col = lower_map[cand.lower()]
+                break
+    if pg_col is None:
+        pat_a_tmp = re.compile(cond_a_regex, re.IGNORECASE)
+        pat_b_tmp = re.compile(cond_b_regex, re.IGNORECASE)
+        for c in df.columns:
+            if df.schema[c] in (pl.Utf8, pl.String, pl.Categorical):
+                stem = canonical_run_stem(c)
+                if not pat_a_tmp.search(stem) and not pat_b_tmp.search(stem):
+                    pg_col = c
+                    break
+    if pg_col is None:
+        raise ValueError(
+            f"Missing protein-group ID column (tried {PG_COL_CANDIDATES}) in {pg_path}; "
+            f"available columns: {df.columns}"
+        )
+
+    meta_exclude = META_COLS | {pg_col}
+    run_cols = [c for c in df.columns if c not in meta_exclude]
     pat_a = re.compile(cond_a_regex, re.IGNORECASE)
     pat_b = re.compile(cond_b_regex, re.IGNORECASE)
 
@@ -514,7 +578,8 @@ def load_pg_matrix_for_hye(
             f"in {pg_path.name}; available run columns: {[canonical_run_stem(c) for c in run_cols]}"
         )
 
-    pg_names = df["Protein.Group"].cast(pl.Utf8).to_list()
+    raw_pgs = df[pg_col].cast(pl.Utf8, strict=False).to_list()
+    pg_names = [_normalize_pg_id(x) if x is not None else "" for x in raw_pgs]
     mat_a = np.column_stack([df[c].cast(pl.Float64, strict=False).to_numpy() for c in cols_a])
     mat_b = np.column_stack([df[c].cast(pl.Float64, strict=False).to_numpy() for c in cols_b])
     return pg_names, mat_a, mat_b, [canonical_run_stem(c) for c in cols_a], [canonical_run_stem(c) for c in cols_b]
