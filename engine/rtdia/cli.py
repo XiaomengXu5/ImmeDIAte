@@ -87,7 +87,7 @@ def _run_script(script_rel_path: str, forward_args: Sequence[str]) -> int:
 
 def _print_help() -> None:
     lines = [
-        "ImmeDIAte (v2.2) — GPU-Accelerated DIA Proteomics Engine",
+        "ImmeDIAte (v2.3) — GPU-Accelerated DIA Proteomics Engine",
         "",
         "Usage:",
         "  immediate <command> [options]",
@@ -147,7 +147,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _print_help()
         return 0
     if subcmd == "version":
-        print("ImmeDIAte 2.2.0 (rtdia)")
+        print("ImmeDIAte 2.3.0 (rtdia)")
         return 0
     if subcmd == "predict-lib":
         from rtdia.predict_lib import main as predict_lib_main

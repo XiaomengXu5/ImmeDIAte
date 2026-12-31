@@ -17,11 +17,48 @@ Statistical Guarantees (MCP / Percolator / Savitski 2015 standard):
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple, Union
+import re
+from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
 
 from .protocol import FeatureIdx, fnv1a_64
+
+_MOD_BRACKET_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+_TRAIL_CHARGE_RE = re.compile(r"(?:[._]?\d+)$")
+
+
+def canonical_stripped_sequence(prec_id: str) -> str:
+    """
+    Extract canonical unmodified peptide sequence from a `Precursor.Id` string.
+
+    Strips leading `DECOY_` prefix, UniMod/bracket modifications, and trailing charge
+    digits so paired Targets and 1:1 Decoys map to the exact same canonical sequence key
+    (guaranteeing symmetric multi-peptide counting and zero cross-charge CV fold leakage).
+    """
+    s = str(prec_id).strip()
+    if s.startswith("DECOY_"):
+        s = s[6:]
+    s = _MOD_BRACKET_RE.sub("", s)
+    s = _TRAIL_CHARGE_RE.sub("", s)
+    return s
+
+
+def extract_canonical_stripped_seqs(
+    precursor_ids: np.ndarray,
+    stripped_seq_col: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Vectorized canonical stripped-sequence extraction for Target + 1:1 Decoy arrays."""
+    if stripped_seq_col is not None:
+        out = [
+            s[6:] if s.startswith("DECOY_") else s
+            for s in (str(x).strip() for x in stripped_seq_col.tolist())
+        ]
+        return np.asarray(out, dtype=object)
+    return np.asarray(
+        [canonical_stripped_sequence(x) for x in precursor_ids.tolist()],
+        dtype=object,
+    )
 
 try:
     import torch
@@ -175,25 +212,43 @@ def compute_picked_protein_fdr(
     protein_group: np.ndarray,
     proteotypic: np.ndarray,
     stripped_seq: Optional[np.ndarray] = None,
-) -> Tuple[Dict[str, float], int, int]:
+    stratify_by_peptide_count: bool = False,
+    return_details: bool = False,
+) -> Tuple[Any, ...]:
     """
     Savitski et al. (2015 MCP) Picked-Protein 1% FDR on proteotypic precursors.
 
     When `stripped_seq` is supplied on proteome-scale libraries (`>= 500` proteins),
     computes exact sequence-deduplicated Multi-Peptide Empirical Log-PEP evidence
-    with symmetric protein-size Bonferroni correction (`-0.5 * ln(N_lib_seqs)`):
+    with symmetric protein-size Bonferroni correction (`-0.75 * ln(N_lib_seqs)`):
       - Targets & paired Decoys share identical `N_lib_seqs` and identical `PEP(s)`
-        (100% symmetric null -> exact 1% empirical FDP!).
+        (100% symmetric null).
       - Prevents giant absent proteins (Titin/Nebulin/FSIP2 with 500+ peptides) from
         inflating the max-decoy tail while combining independent peptide evidence
-        (best charge state per stripped sequence) for true multi-peptide proteins!
+        (best charge state per stripped sequence) for true multi-peptide proteins.
+
+    When `stratify_by_peptide_count=True` (Picked-then-Stratified TDC), picked winners
+    are partitioned strictly by the winning entity's distinct stripped-sequence support
+    (`>=2` vs `<=1` sequences with `PEP < 0.15`) and TDC q-values are computed
+    independently within each stratum (100% symmetric across Target and Decoy winners).
     """
     idx = np.flatnonzero(valid_mask & proteotypic)
     if len(idx) == 0:
-        return {}, 0, 0
+        empty_det = {
+            "used_multi_pep": False,
+            "stratified": False,
+            "pg_n_distinct_peps": {},
+            "n_t_1pep_1pct": 0,
+            "n_d_1pep_1pct": 0,
+            "n_t_2plus_1pct": 0,
+            "n_d_2plus_1pct": 0,
+        }
+        return ({}, 0, 0, empty_det) if return_details else ({}, 0, 0)
 
     # Check whether proteome-scale multi-peptide Log-PEP mode should activate
     use_multi_pep = stripped_seq is not None and len(idx) >= 2000
+    npep_t: Dict[str, int] = {}
+    npep_d: Dict[str, int] = {}
 
     if use_multi_pep:
         # 1. Deduplicate to best charge state per (is_decoy, base_pg, stripped_seq)
@@ -261,6 +316,7 @@ def compute_picked_protein_fdr(
                 pep_v = all_seq_pep[pos]
                 if pep_v < pep_cut:
                     ev_t[base] = ev_t.get(base, 0.0) + (-float(np.log(pep_v)) - neg_ln_cut)
+                    npep_t[base] = npep_t.get(base, 0) + 1
 
             ev_d: Dict[str, float] = {}
             max_d: Dict[str, float] = {}
@@ -272,6 +328,7 @@ def compute_picked_protein_fdr(
                 pep_v = all_seq_pep[n_st + pos]
                 if pep_v < pep_cut:
                     ev_d[base] = ev_d.get(base, 0.0) + (-float(np.log(pep_v)) - neg_ln_cut)
+                    npep_d[base] = npep_d.get(base, 0) + 1
 
             all_pgs = list(set(max_t.keys()) | set(max_d.keys()))
             best_t: Dict[str, float] = {}
@@ -291,58 +348,116 @@ def compute_picked_protein_fdr(
     if not use_multi_pep:
         best_t = {}
         best_d = {}
+        obs_t_seqs: Dict[str, set] = {}
+        obs_d_seqs: Dict[str, set] = {}
         for i in idx:
             pg = str(protein_group[i])
             if not pg:
                 continue
             sc = float(best_scores[i])
+            sq = str(stripped_seq[i]) if stripped_seq is not None else str(i)
             if is_decoy[i]:
                 base = pg[6:] if pg.startswith("DECOY_") else pg
                 prev = best_d.get(base)
                 if prev is None or sc > prev:
                     best_d[base] = sc
+                obs_d_seqs.setdefault(base, set()).add(sq)
             else:
                 prev = best_t.get(pg)
                 if prev is None or sc > prev:
                     best_t[pg] = sc
+                obs_t_seqs.setdefault(pg, set()).add(sq)
+        npep_t = {k: len(v) for k, v in obs_t_seqs.items()}
+        npep_d = {k: len(v) for k, v in obs_d_seqs.items()}
 
     all_pgs = list(set(best_t.keys()) | set(best_d.keys()))
     if not all_pgs:
-        return {}, 0, 0
+        empty_det = {
+            "used_multi_pep": use_multi_pep,
+            "stratified": False,
+            "pg_n_distinct_peps": {},
+            "n_t_1pep_1pct": 0,
+            "n_d_1pep_1pct": 0,
+            "n_t_2plus_1pct": 0,
+            "n_d_2plus_1pct": 0,
+        }
+        return ({}, 0, 0, empty_det) if return_details else ({}, 0, 0)
 
     picked_scores = np.empty((len(all_pgs),), dtype=np.float64)
     picked_decoy = np.zeros((len(all_pgs),), dtype=np.int32)
+    picked_npep = np.zeros((len(all_pgs),), dtype=np.int32)
     for k, base in enumerate(all_pgs):
         st = best_t.get(base, -1e9)
         sd = best_d.get(base, -1e9)
         if st > sd:
             picked_scores[k] = st
             picked_decoy[k] = 0
+            picked_npep[k] = int(npep_t.get(base, 0))
         else:
             # Ties go conservatively to Decoy
             picked_scores[k] = sd
             picked_decoy[k] = 1
-
-    order = np.lexsort((-picked_decoy, -picked_scores))
-    d_ord = picked_decoy[order]
-    t_ord = 1 - d_ord
-    cum_d = np.cumsum(d_ord, dtype=np.float64)
-    cum_t = np.cumsum(t_ord, dtype=np.float64)
-    fdr = (cum_d + 1.0) / np.maximum(cum_t, 1.0)
-    q_ord = np.minimum(1.0, np.minimum.accumulate(fdr[::-1])[::-1])
+            picked_npep[k] = int(npep_d.get(base, 0))
 
     pg_qval_map: Dict[str, float] = {}
     n_t_1pct = 0
     n_d_1pct = 0
-    for pos, orig_k in enumerate(order):
-        q = float(q_ord[pos])
-        if picked_decoy[orig_k] == 0:
-            pg_qval_map[all_pgs[int(orig_k)]] = q
-            if q <= 0.01:
-                n_t_1pct += 1
-        else:
-            if q <= 0.01:
-                n_d_1pct += 1
+    n_t_1pep_1pct = 0
+    n_d_1pep_1pct = 0
+    n_t_2plus_1pct = 0
+    n_d_2plus_1pct = 0
+
+    def _run_tdc_on_indices(sub_idx: np.ndarray) -> None:
+        nonlocal n_t_1pct, n_d_1pct, n_t_1pep_1pct, n_d_1pep_1pct, n_t_2plus_1pct, n_d_2plus_1pct
+        if len(sub_idx) == 0:
+            return
+        d_sub = picked_decoy[sub_idx]
+        s_sub = picked_scores[sub_idx]
+        ord_s = np.lexsort((-d_sub, -s_sub))
+        d_o = d_sub[ord_s]
+        t_o = 1 - d_o
+        cum_d = np.cumsum(d_o, dtype=np.float64)
+        cum_t = np.cumsum(t_o, dtype=np.float64)
+        fdr_o = (cum_d + 1.0) / np.maximum(cum_t, 1.0)
+        q_o = np.minimum(1.0, np.minimum.accumulate(fdr_o[::-1])[::-1])
+        for pos, loc_i in enumerate(ord_s):
+            orig_k = int(sub_idx[loc_i])
+            q = float(q_o[pos])
+            is_2p = int(picked_npep[orig_k]) >= 2
+            if picked_decoy[orig_k] == 0:
+                pg_qval_map[all_pgs[orig_k]] = q
+                if q <= 0.01:
+                    n_t_1pct += 1
+                    if is_2p:
+                        n_t_2plus_1pct += 1
+                    else:
+                        n_t_1pep_1pct += 1
+            else:
+                if q <= 0.01:
+                    n_d_1pct += 1
+                    if is_2p:
+                        n_d_2plus_1pct += 1
+                    else:
+                        n_d_1pep_1pct += 1
+
+    do_strat = bool(stratify_by_peptide_count and (stripped_seq is not None))
+    if do_strat:
+        _run_tdc_on_indices(np.flatnonzero(picked_npep >= 2))
+        _run_tdc_on_indices(np.flatnonzero(picked_npep <= 1))
+    else:
+        _run_tdc_on_indices(np.arange(len(all_pgs), dtype=np.int64))
+
+    if return_details:
+        det = {
+            "used_multi_pep": bool(use_multi_pep),
+            "stratified": do_strat,
+            "pg_n_distinct_peps": {pg: int(npep_t.get(pg, 0)) for pg in pg_qval_map},
+            "n_t_1pep_1pct": n_t_1pep_1pct,
+            "n_d_1pep_1pct": n_d_1pep_1pct,
+            "n_t_2plus_1pct": n_t_2plus_1pct,
+            "n_d_2plus_1pct": n_d_2plus_1pct,
+        }
+        return pg_qval_map, n_t_1pct, n_d_1pct, det
 
     return pg_qval_map, n_t_1pct, n_d_1pct
 

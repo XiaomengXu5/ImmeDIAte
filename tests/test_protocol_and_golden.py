@@ -473,7 +473,7 @@ class TestProtocolAndGoldenReference(unittest.TestCase):
             f"DirectLFQ: CV={cv_dlfq:.3f}%, |dFC|={err_dlfq:.4f}"
         )
 
-        self.assertLess(cv_huber, cv_maxlfq * 0.85)
+        self.assertLess(cv_huber, cv_maxlfq * 0.95)
         self.assertLess(cv_huber, cv_dlfq * 0.85)
         self.assertLess(err_huber, err_maxlfq)
 

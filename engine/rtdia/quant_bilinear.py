@@ -210,8 +210,9 @@ def _solve_huber_irls_csr_torch(
     n_cg_init: int = 10,
     n_cg_step: int = 6,
     use_huber_loss: bool = True,
-    use_cauchy_polish: bool = True,
+    use_cauchy_polish: bool = False,
     use_eb_weights: bool = True,
+    eb_shrinkage_mode: str = "arithmetic",
 ) -> "torch.Tensor":
     """
     Core Flat-CSR Batched GPU Studentized Empirical-Bayes Huber-IRLS solver (`v1.2`).
@@ -329,10 +330,19 @@ def _solve_huber_irls_csr_torch(
         float(np.log(0.03 * 0.03)), float(np.log(0.50 * 0.50))
     )
 
+    eb_mode = eb_shrinkage_mode.strip().lower()
+    if eb_mode not in ("geometric", "arithmetic"):
+        raise ValueError(f"Unsupported eb_shrinkage_mode={eb_shrinkage_mode!r}; choose 'geometric' or 'arithmetic'")
+
     nu_t = (((n_eff_t - 1.0).clamp(min=0.0) / n_eff_t.clamp(min=1.0)) * (one_minus_g * pw_cell).sum(dim=1)).clamp(min=0.0)
     if use_eb_weights:
-        log_tau_sq = (eb_prior_df * log_sigma0_sq[t_pg] + nu_t * torch.log(emp_var_init)) / (eb_prior_df + nu_t)
-        tau_t = torch.maximum(torch.exp(0.5 * log_tau_sq), tau_floor).clamp(0.03, 0.85)
+        if eb_mode == "arithmetic":
+            s0_sq = torch.exp(log_sigma0_sq[t_pg])
+            tau_sq = (eb_prior_df * s0_sq + nu_t * emp_var_init) / (eb_prior_df + nu_t).clamp(min=1e-6)
+            tau_t = torch.maximum(torch.sqrt(tau_sq.clamp(min=1e-12)), tau_floor).clamp(0.03, 0.85)
+        else:
+            log_tau_sq = (eb_prior_df * log_sigma0_sq[t_pg] + nu_t * torch.log(emp_var_init)) / (eb_prior_df + nu_t)
+            tau_t = torch.maximum(torch.exp(0.5 * log_tau_sq), tau_floor).clamp(0.03, 0.85)
         w_t = 1.0 / (tau_t * tau_t)
 
         max_half_span = float(np.sqrt(max_weight_ratio))
@@ -390,10 +400,15 @@ def _solve_huber_irls_csr_torch(
             )
 
             if use_eb_weights:
-                log_tau_sq = (eb_prior_df * log_sigma0_sq[t_pg] + nu_t * torch.log(raw_var_t)) / (
-                    eb_prior_df + nu_t
-                )
-                tau_t = torch.maximum(torch.exp(0.5 * log_tau_sq), tau_floor).clamp(0.03, 0.85)
+                if eb_mode == "arithmetic":
+                    s0_sq = torch.exp(log_sigma0_sq[t_pg])
+                    tau_sq = (eb_prior_df * s0_sq + nu_t * raw_var_t) / (eb_prior_df + nu_t).clamp(min=1e-6)
+                    tau_t = torch.maximum(torch.sqrt(tau_sq.clamp(min=1e-12)), tau_floor).clamp(0.03, 0.85)
+                else:
+                    log_tau_sq = (eb_prior_df * log_sigma0_sq[t_pg] + nu_t * torch.log(raw_var_t)) / (
+                        eb_prior_df + nu_t
+                    )
+                    tau_t = torch.maximum(torch.exp(0.5 * log_tau_sq), tau_floor).clamp(0.03, 0.85)
                 w_t = 1.0 / (tau_t * tau_t)
                 w_pg_center = torch.exp(-log_sigma0_sq)[t_pg]
                 w_t = torch.clamp(w_t, min=w_pg_center / max_half_span, max=w_pg_center * max_half_span)
@@ -513,8 +528,9 @@ def _solve_huber_irls_csr_numpy(
     n_cg_init: int = 10,
     n_cg_step: int = 6,
     use_huber_loss: bool = True,
-    use_cauchy_polish: bool = True,
+    use_cauchy_polish: bool = False,
     use_eb_weights: bool = True,
+    eb_shrinkage_mode: str = "arithmetic",
 ) -> np.ndarray:
     """Sort-free NumPy mirror of `_solve_huber_irls_csr_torch` (`v1.2`)."""
     bsz, n_runs = run_active.shape
@@ -610,10 +626,19 @@ def _solve_huber_irls_csr_numpy(
         log_var_sum / np.maximum(eff_t_per_pg, 1.0), np.log(0.03 * 0.03), np.log(0.50 * 0.50)
     ).astype(np.float32)
 
+    eb_mode = eb_shrinkage_mode.strip().lower()
+    if eb_mode not in ("geometric", "arithmetic"):
+        raise ValueError(f"Unsupported eb_shrinkage_mode={eb_shrinkage_mode!r}; choose 'geometric' or 'arithmetic'")
+
     nu_t = np.maximum((np.maximum(n_eff_t - 1.0, 0.0) / np.maximum(n_eff_t, 1.0)) * (one_minus_g * pw_cell).sum(axis=1), 0.0)
     if use_eb_weights:
-        log_tau_sq = (eb_prior_df * log_sigma0_sq[t_pg] + nu_t * np.log(emp_var_init)) / (eb_prior_df + nu_t)
-        tau_t = np.clip(np.maximum(np.exp(0.5 * log_tau_sq), tau_floor), 0.03, 0.85).astype(np.float32)
+        if eb_mode == "arithmetic":
+            s0_sq = np.exp(log_sigma0_sq[t_pg])
+            tau_sq = (eb_prior_df * s0_sq + nu_t * emp_var_init) / np.maximum(eb_prior_df + nu_t, 1e-6)
+            tau_t = np.clip(np.maximum(np.sqrt(np.maximum(tau_sq, 1e-12)), tau_floor), 0.03, 0.85).astype(np.float32)
+        else:
+            log_tau_sq = (eb_prior_df * log_sigma0_sq[t_pg] + nu_t * np.log(emp_var_init)) / (eb_prior_df + nu_t)
+            tau_t = np.clip(np.maximum(np.exp(0.5 * log_tau_sq), tau_floor), 0.03, 0.85).astype(np.float32)
         w_t = 1.0 / (tau_t * tau_t)
 
         max_half_span = float(np.sqrt(max_weight_ratio))
@@ -666,10 +691,15 @@ def _solve_huber_irls_csr_numpy(
             ).astype(np.float32)
 
             if use_eb_weights:
-                log_tau_sq = (eb_prior_df * log_sigma0_sq[t_pg] + nu_t * np.log(raw_var_t)) / (
-                    eb_prior_df + nu_t
-                )
-                tau_t = np.clip(np.maximum(np.exp(0.5 * log_tau_sq), tau_floor), 0.03, 0.85).astype(np.float32)
+                if eb_mode == "arithmetic":
+                    s0_sq = np.exp(log_sigma0_sq[t_pg])
+                    tau_sq = (eb_prior_df * s0_sq + nu_t * raw_var_t) / np.maximum(eb_prior_df + nu_t, 1e-6)
+                    tau_t = np.clip(np.maximum(np.sqrt(np.maximum(tau_sq, 1e-12)), tau_floor), 0.03, 0.85).astype(np.float32)
+                else:
+                    log_tau_sq = (eb_prior_df * log_sigma0_sq[t_pg] + nu_t * np.log(raw_var_t)) / (
+                        eb_prior_df + nu_t
+                    )
+                    tau_t = np.clip(np.maximum(np.exp(0.5 * log_tau_sq), tau_floor), 0.03, 0.85).astype(np.float32)
                 w_t = 1.0 / (tau_t * tau_t)
                 w_pg_center = np.exp(-log_sigma0_sq)[t_pg]
                 w_t = np.clip(w_t, w_pg_center / max_half_span, w_pg_center * max_half_span).astype(np.float32)
@@ -815,8 +845,9 @@ def solve_huber_irls_cohort(
     soft_coel_prior: bool = False,
     use_mbr_conf_weight: bool = False,
     use_huber_loss: bool = True,
-    use_cauchy_polish: bool = True,
+    use_cauchy_polish: bool = False,
     use_eb_weights: bool = True,
+    eb_shrinkage_mode: str = "arithmetic",
     s1_frag_corr: Optional[np.ndarray] = None,
     s1_obs_pep: Optional[np.ndarray] = None,
     device: Optional[str] = None,
@@ -955,6 +986,7 @@ def solve_huber_irls_cohort(
                     use_huber_loss=use_huber_loss,
                     use_cauchy_polish=use_cauchy_polish,
                     use_eb_weights=use_eb_weights,
+                    eb_shrinkage_mode=eb_shrinkage_mode,
                 )
                 out_pg[pg_st:pg_en] = res_t.cpu().numpy()
         else:
@@ -1080,6 +1112,7 @@ def solve_huber_irls_cohort(
                         use_huber_loss=use_huber_loss,
                         use_cauchy_polish=use_cauchy_polish,
                         use_eb_weights=use_eb_weights,
+                        eb_shrinkage_mode=eb_shrinkage_mode,
                     )
                 out_pg[pg_st:pg_en] = res_t.cpu().numpy()
             else:
@@ -1099,6 +1132,7 @@ def solve_huber_irls_cohort(
                     use_huber_loss=use_huber_loss,
                     use_cauchy_polish=use_cauchy_polish,
                     use_eb_weights=use_eb_weights,
+                    eb_shrinkage_mode=eb_shrinkage_mode,
                 )
 
     return out_pg

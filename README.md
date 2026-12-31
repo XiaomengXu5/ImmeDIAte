@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0%20(MIT%20%2B%20No%20Claude)-blue.svg" alt="License: MITNC-1.0" /></a>
-  <a href="https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/2.2.0"><img src="https://img.shields.io/badge/Release-v2.2.0-0D9488.svg" alt="Release v2.2.0" /></a>
+  <a href="https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/v2.3.0"><img src="https://img.shields.io/badge/Release-v2.3.0-0D9488.svg" alt="Release v2.3.0" /></a>
 </p>
 
 **ImmeDIAte** (`rtdia`) is a GPU-native, clean-room Data-Independent Acquisition (DIA) proteomics engine designed to run **spectral library prediction, empirical library distillation, fast library-based cohort search, zero-reread joint Match-Between-Runs (MBR), robust protein quantification (`SEB-Huber-BTF`), and offline chromatographic visualization** on a single consumer workstation GPU (e.g., NVIDIA RTX 3060 12 GB).

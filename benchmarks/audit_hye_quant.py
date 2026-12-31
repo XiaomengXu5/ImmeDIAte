@@ -250,6 +250,111 @@ def _compute_empirical_de_metrics(
     }
 
 
+def _welch_two_sided_pvalues(abs_t: np.ndarray, df: np.ndarray) -> np.ndarray:
+    """Two-sided Welch t-test p-values using SciPy if available (normal approximation fallback)."""
+    p = np.full(abs_t.shape, np.nan, dtype=np.float64)
+    ok = np.isfinite(abs_t) & np.isfinite(df) & (df > 0.0)
+    if not np.any(ok):
+        return p
+    try:
+        from scipy import stats as _sp_stats
+
+        p[ok] = 2.0 * _sp_stats.t.sf(abs_t[ok], df[ok])
+    except Exception:
+        # Pure-math erfc fallback if scipy is absent
+        import math
+
+        p_ok = np.empty((int(ok.sum()),), dtype=np.float64)
+        for idx_i, (tv, dv) in enumerate(zip(abs_t[ok].tolist(), df[ok].tolist())):
+            # Wallace (1959) t-to-z approximation accurate for df >= 2
+            z = math.sqrt(dv * math.log1p((tv * tv) / dv)) * (1.0 - 1.0 / (4.0 * dv))
+            p_ok[idx_i] = math.erfc(z / math.sqrt(2.0))
+        p[ok] = p_ok
+    return np.clip(p, 0.0, 1.0)
+
+
+def _benjamini_hochberg(pvals: np.ndarray) -> np.ndarray:
+    """Standard Benjamini-Hochberg adjusted q-values (NaN-safe, zero ground-truth peeking)."""
+    q = np.full(pvals.shape, np.nan, dtype=np.float64)
+    ok = np.isfinite(pvals)
+    m = int(ok.sum())
+    if m == 0:
+        return q
+    pv = pvals[ok]
+    ord_i = np.argsort(pv)
+    ranks = np.arange(1, m + 1, dtype=np.float64)
+    raw_q = pv[ord_i] * (float(m) / ranks)
+    adj_q = np.minimum(1.0, np.minimum.accumulate(raw_q[::-1])[::-1])
+    out_ok = np.empty((m,), dtype=np.float64)
+    out_ok[ord_i] = adj_q
+    q[ok] = out_ok
+    return q
+
+
+def _compute_real_user_bh_welch(
+    log_a: np.ndarray,
+    log_b: np.ndarray,
+    is_de: np.ndarray,
+    valid_mask: np.ndarray,
+) -> Dict[str, float]:
+    """
+    Unsupervised real-user differential-abundance audit (ZERO species truth used for
+    normalization, centering, or thresholding):
+      1. Uses each tool's as-outputted log2 protein intensities directly (avoiding both
+         species-truth centering and global-median centering artifacts under asymmetric
+         multi-species perturbation mixes);
+      2. Two-sided Welch t-test with Welch-Satterthwaite degrees of freedom;
+      3. Standard Benjamini-Hochberg adjustment at nominal q <= 0.01 and q <= 0.05;
+      4. Reports actual achieved empirical FDP and TPR.
+    """
+    out = {
+        "n_tested": 0,
+        "bh01_called": 0,
+        "bh01_tpr": float("nan"),
+        "bh01_fdp": float("nan"),
+        "bh05_called": 0,
+        "bh05_tpr": float("nan"),
+        "bh05_fdp": float("nan"),
+    }
+    if not np.any(valid_mask):
+        return out
+
+    la = log_a
+    lb = log_b
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        na = np.isfinite(la).sum(axis=1)
+        nb = np.isfinite(lb).sum(axis=1)
+        ma = np.nanmean(la, axis=1)
+        mb = np.nanmean(lb, axis=1)
+        va = np.where(na >= 2, np.nanvar(la, axis=1, ddof=1), np.nan)
+        vb = np.where(nb >= 2, np.nanvar(lb, axis=1, ddof=1), np.nan)
+        sa = va / np.maximum(na, 1)
+        sb = vb / np.maximum(nb, 1)
+        se = np.sqrt(sa + sb)
+        denom_df = (sa * sa) / np.maximum(na - 1, 1) + (sb * sb) / np.maximum(nb - 1, 1)
+        df = np.where(denom_df > 1e-18, (sa + sb) ** 2 / np.maximum(denom_df, 1e-18), np.nan)
+        abs_t = np.where(se > 1e-12, np.abs(ma - mb) / np.maximum(se, 1e-12), np.nan)
+
+    test_ok = valid_mask & np.isfinite(abs_t) & np.isfinite(df) & (df > 0.0)
+    if not np.any(test_ok):
+        return out
+    pvals = _welch_two_sided_pvalues(abs_t[test_ok], df[test_ok])
+    qvals = _benjamini_hochberg(pvals)
+    y_de = is_de[test_ok].astype(bool)
+    n_pos = max(1, int(y_de.sum()))
+    out["n_tested"] = int(test_ok.sum())
+    for tag, thr in (("bh01", 0.01), ("bh05", 0.05)):
+        called = np.isfinite(qvals) & (qvals <= thr)
+        n_c = int(called.sum())
+        tp = int(np.sum(called & y_de))
+        fp = n_c - tp
+        out[f"{tag}_called"] = n_c
+        out[f"{tag}_tpr"] = float(tp / n_pos)
+        out[f"{tag}_fdp"] = float(fp / n_c) if n_c > 0 else 0.0
+    return out
+
+
 def _evaluate_matrix_arrays(
     pg_names: Sequence[str],
     species: np.ndarray,
@@ -257,6 +362,7 @@ def _evaluate_matrix_arrays(
     mat_b: np.ndarray,
     true_fc: Dict[str, float],
     min_reps_per_cond: int = 2,
+    fixed_quintile_map: Optional[Dict[str, int]] = None,
 ) -> Dict[str, object]:
     """Core numerical HYE audit on aligned `(mat_a, mat_b)` linear intensity matrices."""
     n_pg = len(pg_names)
@@ -417,14 +523,26 @@ def _evaluate_matrix_arrays(
         balanced_ols_slope = float("nan")
 
     # Abundance-Stratified (Q1..Q5) Shrinkage & Precision Analysis
-    # Use global abundance quintile edges across all single-species quantified proteins
+    # Uses fixed consensus quintiles when supplied (same proteins across all tools!), else per-tool edges
     quintiles: List[Dict[str, float]] = []
+    quintile_mode = "consensus" if fixed_quintile_map is not None else "per_tool"
     if int(q_single.sum()) >= 25:
-        ab_all = mean_ab[q_single]
-        q_edges = np.quantile(ab_all[np.isfinite(ab_all)], [0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+        if fixed_quintile_map is not None:
+            pg_q_bins = np.array([int(fixed_quintile_map.get(pg, 0)) for pg in pg_names], dtype=np.int32)
+            q_edges = None
+        else:
+            ab_all = mean_ab[q_single]
+            q_edges = np.quantile(ab_all[np.isfinite(ab_all)], [0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+            pg_q_bins = None
         for qi in range(5):
-            lo, hi = float(q_edges[qi]), float(q_edges[qi + 1])
-            in_q = q_single & (mean_ab >= lo) & (mean_ab <= hi if qi == 4 else mean_ab < hi)
+            if pg_q_bins is not None:
+                in_q = q_single & (pg_q_bins == (qi + 1))
+                lo = float(np.nanmin(mean_ab[in_q])) if np.any(in_q) else float("nan")
+                hi = float(np.nanmax(mean_ab[in_q])) if np.any(in_q) else float("nan")
+            else:
+                assert q_edges is not None
+                lo, hi = float(q_edges[qi]), float(q_edges[qi + 1])
+                in_q = q_single & (mean_ab >= lo) & (mean_ab <= hi if qi == 4 else mean_ab < hi)
             q_rec: Dict[str, float] = {
                 "quintile": qi + 1,
                 "log2_lo": lo,
@@ -460,7 +578,9 @@ def _evaluate_matrix_arrays(
             quintiles.append(q_rec)
 
     # Empirical Differential-Abundance ROC / FDP (True DE = Yeast + E. coli vs Null = Human)
+    # Plus Unsupervised Real-User Welch t-test + BH q<=0.01 / q<=0.05 (ZERO truth peeking!)
     top_human_outliers: List[Dict[str, object]] = []
+    de_bh_welch = _compute_real_user_bh_welch(log_a, log_b, species != "HUMAN", q_single)
     if np.any(q_single):
         is_de = species[q_single] != "HUMAN"
         de_fc = _compute_empirical_de_metrics(np.abs(centered_fc[q_single]), is_de)
@@ -519,8 +639,10 @@ def _evaluate_matrix_arrays(
         "ecoli_recovery_ratio": ecoli_recovery,
         "de_abs_fc": de_fc,
         "de_welch_t": de_t,
+        "de_bh_welch": de_bh_welch,
         "top_human_outliers": top_human_outliers,
         "per_species": per_species,
+        "quintile_mode": quintile_mode,
         "quintiles": quintiles,
     }
 
@@ -593,6 +715,7 @@ def evaluate_hye_pg_matrix(
     true_fc: Optional[Dict[str, float]] = None,
     min_reps_per_cond: int = 2,
     restrict_pg_set: Optional[Set[str]] = None,
+    fixed_quintile_map: Optional[Dict[str, int]] = None,
 ) -> Dict[str, object]:
     """Evaluate one `pg_matrix.tsv` on full matrix or restricted shared-protein set."""
     tfc = true_fc if true_fc is not None else {"HUMAN": 0.0, "YEAST": 2.0, "ECOLI": -2.0}
@@ -605,11 +728,160 @@ def evaluate_hye_pg_matrix(
         mat_b = mat_b[keep_idx]
 
     species = np.array([classify_hye_protein_group(pg, acc_to_sp) for pg in pg_names], dtype=object)
-    res = _evaluate_matrix_arrays(pg_names, species, mat_a, mat_b, tfc, min_reps_per_cond=min_reps_per_cond)
+    res = _evaluate_matrix_arrays(
+        pg_names,
+        species,
+        mat_a,
+        mat_b,
+        tfc,
+        min_reps_per_cond=min_reps_per_cond,
+        fixed_quintile_map=fixed_quintile_map,
+    )
     res["runs_a"] = runs_a
     res["runs_b"] = runs_b
     res["pg_path"] = str(pg_path)
     return res
+
+
+def build_consensus_abundance_quintiles(
+    method_specs: Sequence[Tuple[str, Path]],
+    shared_pgs: Set[str],
+    acc_to_sp: Dict[str, str],
+    cond_a_regex: str = "E10H50Y40",
+    cond_b_regex: str = "E40H50Y10",
+) -> Dict[str, int]:
+    """
+    Build a single fixed Q1..Q5 abundance bin map across all compared tools using the
+    cross-tool median standardized log2 abundance of every shared single-species protein.
+    Ensures every method's Q1..Q5 bins contain the EXACT same protein set!
+    """
+    pg_list = sorted(pg for pg in shared_pgs if classify_hye_protein_group(pg, acc_to_sp) in SPECIES_ORDER)
+    if len(pg_list) < 25:
+        return {}
+    pg_to_i = {pg: i for i, pg in enumerate(pg_list)}
+    z_cols: List[np.ndarray] = []
+    for _, pth in method_specs:
+        pns, ma, mb, _, _ = load_pg_matrix_for_hye(pth, cond_a_regex, cond_b_regex)
+        ab = np.full((len(pg_list),), np.nan, dtype=np.float64)
+        for row_i, pg in enumerate(pns):
+            ti = pg_to_i.get(pg)
+            if ti is None:
+                continue
+            vals = np.concatenate([ma[row_i], mb[row_i]])
+            v = vals[np.isfinite(vals) & (vals > 0.0)]
+            if len(v) > 0:
+                ab[ti] = float(np.mean(np.log2(v)))
+        fin = np.isfinite(ab)
+        if int(fin.sum()) >= 10:
+            med = float(np.median(ab[fin]))
+            sd = max(1e-6, float(np.std(ab[fin])))
+            z_cols.append((ab - med) / sd)
+    if not z_cols:
+        return {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        cons_ab = np.nanmedian(np.column_stack(z_cols), axis=1)
+    fin_c = np.isfinite(cons_ab)
+    if int(fin_c.sum()) < 25:
+        return {}
+    edges = np.quantile(cons_ab[fin_c], [0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+    out: Dict[str, int] = {}
+    for i, pg in enumerate(pg_list):
+        v = cons_ab[i]
+        if not np.isfinite(v):
+            continue
+        q = int(np.searchsorted(edges[1:-1], v, side="right")) + 1
+        out[pg] = min(5, max(1, q))
+    return out
+
+
+def compute_paired_bootstrap_diff(
+    pg_path_a: Path,
+    pg_path_b: Path,
+    shared_pgs: Set[str],
+    acc_to_sp: Dict[str, str],
+    cond_a_regex: str = "E10H50Y40",
+    cond_b_regex: str = "E40H50Y10",
+    true_fc: Optional[Dict[str, float]] = None,
+    min_reps_per_cond: int = 2,
+    n_boot: int = 1000,
+) -> Dict[str, float]:
+    """
+    Compute paired protein-level bootstrap 95% CIs (n_boot=1,000) for Method A minus Method B
+    on jointly quantified shared single-species proteins: ΔAnchoredSlope, ΔMedCV%, ΔHumanMAE.
+    """
+    tfc = true_fc if true_fc is not None else {"HUMAN": 0.0, "YEAST": 2.0, "ECOLI": -2.0}
+    true_span = float(tfc["YEAST"] - tfc["ECOLI"])
+
+    def _per_pg_stats(pth: Path) -> Dict[str, Tuple[str, float, float]]:
+        pns, ma, mb, _, _ = load_pg_matrix_for_hye(pth, cond_a_regex, cond_b_regex)
+        keep = [i for i, pg in enumerate(pns) if pg in shared_pgs]
+        pns = [pns[i] for i in keep]
+        ma, mb = ma[keep], mb[keep]
+        sp = np.array([classify_hye_protein_group(pg, acc_to_sp) for pg in pns], dtype=object)
+        va = np.isfinite(ma) & (ma > 0.0)
+        vb = np.isfinite(mb) & (mb > 0.0)
+        ok = (va.sum(axis=1) >= min_reps_per_cond) & (vb.sum(axis=1) >= min_reps_per_cond) & np.isin(sp, list(SPECIES_ORDER))
+        la = np.where(va, np.log2(np.where(va, ma, 1.0)), np.nan)
+        lb = np.where(vb, np.log2(np.where(vb, mb, 1.0)), np.nan)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            fc = np.nanmean(la, axis=1) - np.nanmean(lb, axis=1)
+            cva = np.nanstd(np.where(va, ma, np.nan), axis=1, ddof=1) / np.nanmean(np.where(va, ma, np.nan), axis=1) * 100.0
+            cvb = np.nanstd(np.where(vb, mb, np.nan), axis=1, ddof=1) / np.nanmean(np.where(vb, mb, np.nan), axis=1) * 100.0
+            cv = np.nanmean(np.column_stack([cva, cvb]), axis=1)
+        h_m = ok & (sp == "HUMAN") & np.isfinite(fc)
+        h_off = float(np.median(fc[h_m])) if np.any(h_m) else 0.0
+        cfc = fc - (h_off - tfc["HUMAN"])
+        return {pns[i]: (str(sp[i]), float(cfc[i]), float(cv[i])) for i in np.flatnonzero(ok & np.isfinite(cfc))}
+
+    sa = _per_pg_stats(pg_path_a)
+    sb = _per_pg_stats(pg_path_b)
+    common = sorted(set(sa.keys()) & set(sb.keys()))
+    if len(common) < 20:
+        return {}
+
+    sp_c = np.array([sa[p][0] for p in common], dtype=object)
+    fc_a = np.array([sa[p][1] for p in common], dtype=np.float64)
+    fc_b = np.array([sb[p][1] for p in common], dtype=np.float64)
+    cv_a = np.array([sa[p][2] for p in common], dtype=np.float64)
+    cv_b = np.array([sb[p][2] for p in common], dtype=np.float64)
+
+    rng = np.random.default_rng(2026)
+    y_m = sp_c == "YEAST"
+    e_m = sp_c == "ECOLI"
+    h_m = sp_c == "HUMAN"
+
+    # Paired bootstrap within each species so species counts stay exact across resamples
+    ya, yb = fc_a[y_m], fc_b[y_m]
+    ea, eb = fc_a[e_m], fc_b[e_m]
+    ha, hb = np.abs(fc_a[h_m] - tfc["HUMAN"]), np.abs(fc_b[h_m] - tfc["HUMAN"])
+
+    yi = rng.integers(0, len(ya), size=(n_boot, len(ya)))
+    ei = rng.integers(0, len(ea), size=(n_boot, len(ea)))
+    hi = rng.integers(0, len(ha), size=(n_boot, len(ha)))
+    ci = rng.integers(0, len(common), size=(n_boot, len(common)))
+
+    d_slope = ((np.median(ya[yi], axis=1) - np.median(ea[ei], axis=1)) - (np.median(yb[yi], axis=1) - np.median(eb[ei], axis=1))) / true_span
+    d_hmae = np.mean(ha[hi], axis=1) - np.mean(hb[hi], axis=1)
+    d_cv = np.nanmedian(cv_a[ci], axis=1) - np.nanmedian(cv_b[ci], axis=1)
+
+    pt_slope = ((float(np.median(ya)) - float(np.median(ea))) - (float(np.median(yb)) - float(np.median(eb)))) / true_span
+    pt_hmae = float(np.mean(ha) - np.mean(hb))
+    pt_cv = float(np.nanmedian(cv_a) - np.nanmedian(cv_b))
+
+    return {
+        "n_paired": len(common),
+        "d_slope": pt_slope,
+        "d_slope_lo": float(np.percentile(d_slope, 2.5)),
+        "d_slope_hi": float(np.percentile(d_slope, 97.5)),
+        "d_cv_pp": pt_cv,
+        "d_cv_lo": float(np.percentile(d_cv, 2.5)),
+        "d_cv_hi": float(np.percentile(d_cv, 97.5)),
+        "d_hmae": pt_hmae,
+        "d_hmae_lo": float(np.percentile(d_hmae, 2.5)),
+        "d_hmae_hi": float(np.percentile(d_hmae, 97.5)),
+    }
 
 
 def _print_method_report(label: str, scope: str, res: Dict[str, object]) -> None:
@@ -629,6 +901,14 @@ def _print_method_report(label: str, scope: str, res: Dict[str, object]) -> None
     )
     de_fc = res["de_abs_fc"]
     de_t = res["de_welch_t"]
+    de_bh = res.get("de_bh_welch") or {}
+    bh_str = ""
+    if de_bh.get("n_tested", 0) > 0:
+        bh_str = (
+            f"\n    Real-User BH-Welch (unsupervised as-output, n={de_bh['n_tested']:,}): "
+            f"BH q<=1%: TPR={100*de_bh['bh01_tpr']:.1f}%, empFDP={100*de_bh['bh01_fdp']:.2f}% (n={de_bh['bh01_called']:,}) | "
+            f"BH q<=5%: TPR={100*de_bh['bh05_tpr']:.1f}%, empFDP={100*de_bh['bh05_fdp']:.2f}% (n={de_bh['bh05_called']:,})"
+        )
     print(
         f"  Empirical DE (Yeast+Ecoli vs Human):\n"
         f"    |log2FC| : AUROC={de_fc['auroc']:.4f} | TPR@1%FDP={100*de_fc['tpr_fdp1pct']:.1f}% "
@@ -637,6 +917,7 @@ def _print_method_report(label: str, scope: str, res: Dict[str, object]) -> None
         f"    Welch|t| : AUROC={de_t['auroc']:.4f} | TPR@1%FDP={100*de_t['tpr_fdp1pct']:.1f}% "
         f"(minFDP={100*de_t['min_fdp']:.2f}%), @5%FDP={100*de_t['tpr_fdp5pct']:.1f}% | "
         f"TPR@1%FPR={100*de_t['tpr_fpr1pct']:.1f}%, @5%FPR={100*de_t['tpr_fpr5pct']:.1f}%"
+        f"{bh_str}"
     )
     h_out = res.get("top_human_outliers") or []
     if h_out:
@@ -660,9 +941,10 @@ def _print_method_report(label: str, scope: str, res: Dict[str, object]) -> None
         )
 
     quintiles = res["quintiles"]
+    q_mode = res.get("quintile_mode", "per_tool")
     if quintiles:
         print(
-            f"\n  [Abundance Quintiles Q1(Low)..Q5(High) Shrinkage & Precision Check]\n"
+            f"\n  [Abundance Quintiles Q1(Low)..Q5(High) Shrinkage & Precision Check ({q_mode})]\n"
             f"  {'Q':<3} | {'N':>5} | {'Slope':>6} | {'AllCV%':>6} | "
             f"{'H_Bias/IQR/CV':>19} | {'Y_Bias/IQR/CV':>19} | {'E_Bias/IQR/CV':>19}"
         )
@@ -727,6 +1009,11 @@ def _flatten_summary_row(label: str, scope: str, res: Dict[str, object]) -> Dict
         "de_t_auroc": round(float(res["de_welch_t"]["auroc"]), 4),
         "de_t_tpr_1pct_fdp": round(float(res["de_welch_t"]["tpr_fdp1pct"]), 4),
         "de_t_tpr_1pct_fpr": round(float(res["de_welch_t"]["tpr_fpr1pct"]), 4),
+        "bh01_tpr": round(float((res.get("de_bh_welch") or {}).get("bh01_tpr", float("nan"))), 4),
+        "bh01_emp_fdp": round(float((res.get("de_bh_welch") or {}).get("bh01_fdp", float("nan"))), 4),
+        "bh05_tpr": round(float((res.get("de_bh_welch") or {}).get("bh05_tpr", float("nan"))), 4),
+        "bh05_emp_fdp": round(float((res.get("de_bh_welch") or {}).get("bh05_fdp", float("nan"))), 4),
+        "quintile_mode": str(res.get("quintile_mode", "per_tool")),
     }
 
 
@@ -817,7 +1104,17 @@ def main() -> int:
     # Strictly Shared-Protein Head-to-Head (eliminates survivor bias when >= 2 methods supplied)
     if len(methods) >= 2:
         shared_pgs = set.intersection(*pg_sets)
-        print(f"\n=== STRICTLY SHARED PROTEINS HEAD-TO-HEAD (n = {len(shared_pgs):,} shared Protein.Groups) ===")
+        cons_q_map = build_consensus_abundance_quintiles(
+            methods,
+            shared_pgs,
+            acc_to_sp,
+            cond_a_regex=args.cond_a_regex,
+            cond_b_regex=args.cond_b_regex,
+        )
+        print(
+            f"\n=== STRICTLY SHARED PROTEINS HEAD-TO-HEAD "
+            f"(n = {len(shared_pgs):,} shared PGs; Fixed Consensus Q1..Q5 across all tools) ==="
+        )
         for lbl, pth in methods:
             res_sh = evaluate_hye_pg_matrix(
                 pth,
@@ -827,10 +1124,43 @@ def main() -> int:
                 true_fc=true_fc,
                 min_reps_per_cond=args.min_reps,
                 restrict_pg_set=shared_pgs,
+                fixed_quintile_map=(cons_q_map if cons_q_map else None),
             )
             all_reports["shared_proteins"][lbl] = res_sh
             _print_method_report(lbl, "SHARED_ONLY", res_sh)
             summary_rows.append(_flatten_summary_row(lbl, "SHARED_ONLY", res_sh))
+
+        # Paired 1,000-resample bootstrap 95% CIs vs the first method (and vs DIA-NN if present)
+        ref_lbl, ref_pth = methods[-1]
+        for lbl_c, pth_c in methods:
+            if "diann" in lbl_c.lower():
+                ref_lbl, ref_pth = lbl_c, pth_c
+                break
+        paired_diffs: Dict[str, Dict[str, float]] = {}
+        print(f"\n=== PAIRED PROTEIN-LEVEL BOOTSTRAP 95% CI (n_boot=1,000; Method minus {ref_lbl}) ===")
+        for lbl, pth in methods:
+            if lbl == ref_lbl:
+                continue
+            pd = compute_paired_bootstrap_diff(
+                pth,
+                ref_pth,
+                shared_pgs,
+                acc_to_sp,
+                cond_a_regex=args.cond_a_regex,
+                cond_b_regex=args.cond_b_regex,
+                true_fc=true_fc,
+                min_reps_per_cond=args.min_reps,
+                n_boot=1000,
+            )
+            if pd:
+                paired_diffs[f"{lbl}_vs_{ref_lbl}"] = pd
+                print(
+                    f"  {lbl:<16} - {ref_lbl:<12} (n={pd['n_paired']:,}) | "
+                    f"ΔSlope={pd['d_slope']:+.4f} [{pd['d_slope_lo']:+.4f}..{pd['d_slope_hi']:+.4f}] | "
+                    f"ΔCV={pd['d_cv_pp']:+.2f}pp [{pd['d_cv_lo']:+.2f}..{pd['d_cv_hi']:+.2f}] | "
+                    f"ΔH_MAE={pd['d_hmae']:+.4f} [{pd['d_hmae_lo']:+.4f}..{pd['d_hmae_hi']:+.4f}]"
+                )
+        all_reports["paired_bootstrap_diffs"] = paired_diffs
 
     if args.tsv_out:
         out_p = Path(args.tsv_out)

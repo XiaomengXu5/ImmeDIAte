@@ -1,8 +1,8 @@
-# ImmeDIAte（`v2.2`）— 使用与技术文档
+# ImmeDIAte（`v2.3`）— 使用与技术文档
 
 [English Documentation](DOCUMENTATION.md) | **中文文档** | [README (EN)](../README.md) | [中文首页](../README_zh.md)
 
-**ImmeDIAte**（`rtdia`，`RT-GPU-DIA v2.2`）是一款面向数据非依赖采集（DIA）蛋白质组学的消费级 GPU 原生计算引擎。只需一张普通工作站显卡（如 NVIDIA RTX 3060 12 GB），即可本地端到端完成 **谱图库预测、实测经验库蒸馏、高速有库搜库、零重读跨针 MBR、鲁棒蛋白定量（`SEB-Huber-BTF`）、物理因果质控与离线色谱可视化核验**。
+**ImmeDIAte**（`rtdia`，`RT-GPU-DIA v2.3`）是一款面向数据非依赖采集（DIA）蛋白质组学的消费级 GPU 原生计算引擎。只需一张普通工作站显卡（如 NVIDIA RTX 3060 12 GB），即可本地端到端完成 **谱图库预测、实测经验库蒸馏、高速有库搜库、零重读跨针 MBR、鲁棒蛋白定量（`SEB-Huber-BTF`）、物理因果质控与离线色谱可视化核验**。
 
 ---
 
@@ -329,7 +329,7 @@ immediate search \
 
 | 文件 / 目录 | 说明 |
 | :--- | :--- |
-| `<prefix>.pg_matrix.tsv` | **蛋白组定量矩阵**（全局 1% Picked-Protein FDR）。列为 `Protein.Group`、`Genes` 与每针线性相对蛋白丰度（默认 `--quant-backend huber_irls` 输出 **ImmeDIAte / BTF protein intensity**，默认不做跨针强制归一化，缺失值记为空/`NaN` 而非 `0`）。适用于同一蛋白跨样本的相对定量（不代表不同蛋白间的绝对分子浓度），可在排除缺失值后取 `log2` 并结合实验设计进行归一化与差异检验；极少数无共享肽段连接的多连通分量蛋白（典型队列中 `<0.1%`），跨分量比值依赖各分量参考锚定而非直接配对转移证据。 |
+| `<prefix>.pg_matrix.tsv` | **蛋白组定量矩阵**（全局 1% Picked-then-Stratified 蛋白 FDR）。列为 `Protein.Group`、`Genes`、`N.Sequences`（去修饰唯一肽段数，可直接区分高置信 `>=2` 肽段蛋白与探索性 `1` 肽段蛋白）与每针线性相对蛋白丰度（默认 `--quant-backend huber_irls` 输出 **ImmeDIAte / BTF protein intensity**，默认不做跨针强制归一化，缺失值记为空/`NaN` 而非 `0`）。适用于同一蛋白跨样本的相对定量（不代表不同蛋白间的绝对分子浓度），可在排除缺失值后取 `log2` 并结合实验设计进行归一化与差异检验；极少数无共享肽段连接的多连通分量蛋白（典型队列中 `<0.1%`），跨分量比值依赖各分量参考锚定而非直接配对转移证据。 |
 | `<prefix>.pr_matrix.tsv` | **前体定量矩阵**（全局 1% 前体 FDR + MBR 召回），列为 `Precursor.Id`、`Protein.Group`、`Genes` 与每针定量值。 |
 | `<prefix>.qc_summary.tsv` | **单针物理因果质控表**：包含鉴定数、`RT_MAD`、实测 `FWHM`、MS1/MS2 `ppm` 偏差、PEG 评分、溶剂基线 TIC、`%MaxIIT`、故障分类与建议动作。 |
 | `gpuquant/<run>.gpuquant` | **轻量 Stage 1 中间文件**（ZSTD Parquet），对称保存目标/诱饵 Top-3 候选峰、32 维物理特征、12 碎片面积与 LOO 评分、MS1 同位素面积与 JSON 页脚遥测。 |
@@ -343,8 +343,8 @@ immediate search \
 
 1. **采样感知零溢出 Triton 核（`K1`，`triton_kernels.py`）**：64 寄存器、零溢出 `[16×16]` 两趟 GPU 核，结合经本针中位步长归一化的居中扫描间隔加权（Voronoi）MS2 积分、顶点居中 7 扫非均匀梯形 Orbitrap MS1 同位素积分，以及闭式留一法（LOO）单位范数共洗脱 Pearson $r_f^{\text{LOO}}$。
 2. **双维度校准与残差 MLP 打分（`calibration.py`、`scoring.py`）**：2D RANSAC + PAVA 保序 RT 校准、MS1/MS2 质量偏差校准、序列分组 3 折无界残差 GPU MLP、折间诱饵尾部校准、2D 哈希对称共洗脱竞争与独立 1% 前体 / Picked-Protein FDR。
-3. **零重读 Joint Pass-2 MBR（`joint_mbr.py`、`stage2_cohort.py`）**：构建全队列共识 iRT 映射，在缓存 Top-3 目标/诱饵候选上两轮交叉验证联合打分，联合 $q \le 0.01$ 与局部 $\text{PEP} \le 0.12$ 双重门控。
-4. **鲁棒加性联合定量（`SEB-Huber-BTF`，`quant_bilinear.py`）**：统一建模 MS2 碎片与 MS1 母离子信号，融合连续共洗脱软先验、Smyth 经验贝叶斯精度权重与学生化 Huber-IRLS + Cauchy 精修，GPU 批量 Flat-CSR Schur 补 PCG 求解。
+3. **零重读 Joint Pass-2 MBR（`joint_mbr.py`、`stage2_cohort.py`）**：构建全队列共识 iRT 映射，在缓存 Top-3 目标/诱饵候选上按去修饰肽段序列分组做 3 折两轮交叉验证联合打分；已有蛋白补回由联合 $q \le 0.01$ 与局部 $\text{PEP} \le 0.12$ 双重门控，新建蛋白×针单元格额外要求独立 1% 边际 MBR FDR（`new_pg_cell_gate="marginal"`）。
+4. **鲁棒加性联合定量（`SEB-Huber-BTF`，`quant_bilinear.py`）**：统一建模 MS2 碎片与 MS1 母离子信号，融合连续共洗脱软先验、标准 Smyth (2004) 算术经验贝叶斯方差收缩与严格凸学生化 Huber-IRLS，GPU 批量 Flat-CSR Schur 补 PCG 求解。
 5. **FAIMS 安全四路物理因果质控（`qc_plugin/causal_qc.py`）**：依据梯度前溶剂基线 TIC、`%MaxIIT`、3 阶 PEG 评分与 RT/FWHM 漂移自动诊断正常、空瓶漏进样、柱老化、喷针堵塞与 PEG 污染。
 
 ---

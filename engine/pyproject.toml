@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rtdia"
-version = "2.2.0"
-description = "ImmeDIAte (RT-GPU-DIA v2.2): GPU-accelerated, sampling-aware robust quantification engine for DIA proteomics"
+version = "2.3.0"
+description = "ImmeDIAte (RT-GPU-DIA v2.3): GPU-accelerated, sampling-aware robust quantification engine for DIA proteomics"
 authors = [{ name = "Xiaomeng Xu" }]
 license = { text = "LicenseRef-MITNC-1.0" }
 requires-python = ">=3.10"

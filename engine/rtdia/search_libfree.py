@@ -796,6 +796,7 @@ def distill_empirical_library(
     out_parquet: Union[str, Path],
     distill_fdr: float = 0.01,
     require_pg_fdr: bool = True,
+    stratify_pg_fdr: bool = True,
     min_clean_emp_frags_pure: int = 4,
     apply_parsimony: bool = True,
 ) -> EmpiricalDistillResult:
@@ -858,6 +859,7 @@ def distill_empirical_library(
         np.concatenate([pg_t, pg_d]),
         np.concatenate([proto_t, proto_t]),
         stripped_seq=np.concatenate([seq_t, seq_t]),
+        stratify_by_peptide_count=bool(stratify_pg_fdr),
     )
 
     tgt_qval = global_qval[:n_lib]

@@ -28,7 +28,12 @@ from .quant_bilinear import (
     solve_huber_irls_cohort,
     solve_huber_irls_protein,
 )
-from .scoring import _calibrate_fold_decoy_tail, compute_picked_protein_fdr, compute_tdc_qvalues
+from .scoring import (
+    _calibrate_fold_decoy_tail,
+    compute_picked_protein_fdr,
+    compute_tdc_qvalues,
+    extract_canonical_stripped_seqs,
+)
 
 
 @dataclass
@@ -71,6 +76,12 @@ class Stage2PreparedTensors:
     timings_sec: Dict[str, float]
     s1_frag_corr: Optional[np.ndarray] = None
     s1_obs_pep: Optional[np.ndarray] = None
+    pg_qval_map: Optional[Dict[str, float]] = None
+    pg_n_distinct_peps: Optional[Dict[str, int]] = None
+    n_mbr_new_pg_cells: int = 0
+    n_mbr_existing_pg_precs: int = 0
+    n_mbr_new_pg_precs: int = 0
+    pg_cell_mbr_only: Optional[np.ndarray] = None
 
 
 def solve_maxlfq_protein(
@@ -231,6 +242,10 @@ def prepare_stage2_cohort_tensors(
     mbr_fdr: float = 0.01,
     mbr_mode: str = "joint_pass2",
     joint_max_pep: float = 0.12,
+    use_stripped_seq_pg_fdr: bool = True,
+    stratify_pg_fdr: bool = True,
+    cv_fold_mode: str = "sequence",
+    new_pg_cell_gate: str = "marginal",
 ) -> Stage2PreparedTensors:
     """
     Execute Stage 2 Pass A (Global 1% Precursor & Picked-Protein FDR + Consensus iRT)
@@ -250,12 +265,16 @@ def prepare_stage2_cohort_tensors(
             gpuquant_paths=gpuquant_paths,
             library_index_parquet=library_index_parquet,
             global_fdr=global_fdr,
+            use_stripped_seq_pg_fdr=use_stripped_seq_pg_fdr,
+            stratify_pg_fdr=stratify_pg_fdr,
+            cv_fold_mode=cv_fold_mode,
         )
         return materialize_joint_pass2_tensors(
             st,
             mbr_fdr=mbr_fdr,
             max_local_pep=joint_max_pep,
             use_joint_run_fdr=True,
+            new_pg_cell_gate=new_pg_cell_gate,
         )
     if mm != "legacy_marginal":
         raise ValueError(f"Unsupported mbr_mode={mbr_mode!r}; choose 'legacy_marginal' or 'joint_pass2'")
@@ -277,6 +296,8 @@ def prepare_stage2_cohort_tensors(
     lib_df = pl.read_parquet(library_index_parquet).sort("precursor_id")
     n_lib = lib_df.height
     prec_str = lib_df["Precursor.Id"].to_numpy()
+    raw_stripped_col = lib_df["Stripped.Sequence"].to_numpy() if "Stripped.Sequence" in lib_df.columns else None
+    stripped_seq_all = extract_canonical_stripped_seqs(prec_str, raw_stripped_col)
     is_decoy = lib_df["is_decoy"].to_numpy().astype(bool)
     pg_arr = lib_df["Protein.Group"].to_numpy()
     genes_arr = lib_df["Genes"].to_numpy()
@@ -347,8 +368,15 @@ def prepare_stage2_cohort_tensors(
 
     # Global Cohort 1% Precursor FDR & 1% Picked-Protein FDR (strictly 1:1 Target-Decoy)
     global_prec_qval = compute_tdc_qvalues(global_cohort_score, is_decoy, global_seen)
+    eff_use_seq_pg = bool(use_stripped_seq_pg_fdr or stratify_pg_fdr)
     global_pg_qval_map, n_global_pg_1pct, _ = compute_picked_protein_fdr(
-        global_cohort_score, is_decoy, global_seen, pg_arr, proto_arr
+        global_cohort_score,
+        is_decoy,
+        global_seen,
+        pg_arr,
+        proto_arr,
+        stripped_seq=(stripped_seq_all if eff_use_seq_pg else None),
+        stratify_by_peptide_count=bool(stratify_pg_fdr),
     )
     n_global_prec_1pct = int(np.sum((~is_decoy) & global_seen & (global_prec_qval <= global_fdr)))
 
@@ -767,8 +795,9 @@ def quantify_prepared_cohort(
     soft_coel_prior: bool = True,
     use_mbr_conf_weight: bool = False,
     use_huber_loss: bool = True,
-    use_cauchy_polish: bool = True,
+    use_cauchy_polish: bool = False,
     use_eb_weights: bool = True,
+    eb_shrinkage_mode: str = "arithmetic",
     device: Optional[str] = None,
     allow_directlfq_fallback: bool = True,
 ) -> Tuple[np.ndarray, float, str]:
@@ -815,6 +844,7 @@ def quantify_prepared_cohort(
             use_huber_loss=use_huber_loss,
             use_cauchy_polish=use_cauchy_polish,
             use_eb_weights=use_eb_weights,
+            eb_shrinkage_mode=eb_shrinkage_mode,
             s1_frag_corr=prep.s1_frag_corr,
             s1_obs_pep=prep.s1_obs_pep,
             device=device,
@@ -827,9 +857,10 @@ def quantify_prepared_cohort(
         except Exception:
             pass
         t_tag = "all" if eff_max_t <= 0 else str(eff_max_t)
+        eb_tag = "arith" if eb_shrinkage_mode.strip().lower() == "arithmetic" else "geom"
         detail = (
             f"huber_irls(T={t_tag},delta={huber_delta:.3f},df0={eb_prior_df:.1f},"
-            f"pexp={poisson_floor_exp:.2f},br={int(use_precursor_bridge)})"
+            f"eb={eb_tag},pexp={poisson_floor_exp:.2f},br={int(use_precursor_bridge)})"
         )
     elif qb == "directlfq":
         pg_mat, detail = solve_directlfq_cohort(
@@ -881,6 +912,12 @@ def run_stage2_cohort(
     mbr_mode: str = "joint_pass2",
     joint_max_pep: float = 0.12,
     soft_coel_prior: bool = True,
+    use_stripped_seq_pg_fdr: bool = True,
+    stratify_pg_fdr: bool = True,
+    cv_fold_mode: str = "sequence",
+    new_pg_cell_gate: str = "marginal",
+    use_cauchy_polish: bool = False,
+    eb_shrinkage_mode: str = "arithmetic",
     postprocess: str = "none",
     batch_map: Optional[Dict[str, str]] = None,
     device: Optional[str] = None,
@@ -903,6 +940,10 @@ def run_stage2_cohort(
         mbr_fdr=mbr_fdr,
         mbr_mode=mbr_mode,
         joint_max_pep=joint_max_pep,
+        use_stripped_seq_pg_fdr=use_stripped_seq_pg_fdr,
+        stratify_pg_fdr=stratify_pg_fdr,
+        cv_fold_mode=cv_fold_mode,
+        new_pg_cell_gate=new_pg_cell_gate,
     )
     timings = dict(prep.timings_sec)
 
@@ -916,6 +957,8 @@ def run_stage2_cohort(
         huber_delta=huber_delta,
         eb_prior_df=eb_prior_df,
         soft_coel_prior=soft_coel_prior,
+        use_cauchy_polish=use_cauchy_polish,
+        eb_shrinkage_mode=eb_shrinkage_mode,
         device=device,
     )
     timings["quant_solve_s"] = q_elapsed
@@ -925,9 +968,19 @@ def run_stage2_cohort(
     # STEP D: Export DIA-NN-Compatible `pg_matrix.tsv` & `pr_matrix.tsv`
     # ------------------------------------------------------------------
     t0 = time.perf_counter()
+    npep_map = prep.pg_n_distinct_peps
+    if npep_map is not None:
+        n_seqs_col = [int(npep_map.get(p, 0)) for p in prep.pg_names]
+    else:
+        tgt_stripped = extract_canonical_stripped_seqs(prep.target_prec_ids_str)
+        n_seqs_col = [
+            len({str(tgt_stripped[r_idx]) for r_idx in prep.pg_to_rows.get(p, ()) if str(tgt_stripped[r_idx])})
+            for p in prep.pg_names
+        ]
     pg_cols: Dict[str, object] = {
         "Protein.Group": prep.pg_names,
         "Genes": [prep.pg_to_gene[p] for p in prep.pg_names],
+        "N.Sequences": n_seqs_col,
     }
     for r_i, rname in enumerate(prep.run_names):
         pg_cols[rname] = pg_mat[:, r_i]

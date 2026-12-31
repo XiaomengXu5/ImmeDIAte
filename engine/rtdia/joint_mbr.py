@@ -27,7 +27,13 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from .scoring import _calibrate_fold_decoy_tail, compute_picked_protein_fdr, compute_tdc_qvalues
+from .protocol import fnv1a_64
+from .scoring import (
+    _calibrate_fold_decoy_tail,
+    compute_picked_protein_fdr,
+    compute_tdc_qvalues,
+    extract_canonical_stripped_seqs,
+)
 
 
 @dataclass
@@ -74,6 +80,10 @@ class JointPass2ScoredState:
     timings_sec: Dict[str, float]
     base_frag_corr: Optional[np.ndarray] = None  # float16 [N_t, R, 6]
     cand_fcorr: Optional[np.ndarray] = None      # float16 [M, 6]
+    pg_qval_map: Optional[Dict[str, float]] = None
+    pg_n_distinct_peps: Optional[Dict[str, int]] = None
+    pg_fdr_details: Optional[Dict[str, object]] = None
+    target_stripped_seqs: Optional[np.ndarray] = None
 
 
 def _estimate_monotonic_local_pep(
@@ -141,10 +151,26 @@ def score_joint_pass2_cohort(
     gpuquant_paths: Sequence[Union[str, Path]],
     library_index_parquet: Union[str, Path],
     global_fdr: float = 0.01,
+    use_stripped_seq_pg_fdr: bool = True,
+    stratify_pg_fdr: bool = True,
+    cv_fold_mode: str = "sequence",
 ) -> JointPass2ScoredState:
     """
     Execute Pass A (Global 1% Precursor & Picked-Protein FDR + 24-Knot Run-to-Consensus Fine
     iRT Alignment) and Pass B (19-Feature 2-Round Percolator 3-Fold GPU Pass-2 Rescoring).
+
+    Parameters
+    ----------
+    use_stripped_seq_pg_fdr:
+        When True (default), passes canonical stripped sequences into `compute_picked_protein_fdr` so
+        Stage-2 activates proteome-scale multi-peptide Log-PEP + protein-length correction.
+    stratify_pg_fdr:
+        When True (default), performs Picked-then-Stratified 1% TDC independently across `>=2`-peptide
+        and `<=1`-peptide protein-group winners (implies `use_stripped_seq_pg_fdr=True`).
+    cv_fold_mode:
+        - `"sequence"` (default): `fnv1a_64(canonical_stripped_seq) % 3` (groups all charge states and
+          paired decoys of the same stripped sequence into the identical CV fold).
+        - `"precursor_id"` (legacy v2.2 ablation mode): `(pid % n_half) % 3`.
     """
     import pyarrow.parquet as pq
 
@@ -164,6 +190,12 @@ def score_joint_pass2_cohort(
     ord_lib = np.argsort(pid_raw)
     n_lib = len(pid_raw)
     prec_str = lib_tbl["Precursor.Id"].to_numpy(zero_copy_only=False)[ord_lib]
+    raw_stripped_col = (
+        lib_tbl["Stripped.Sequence"].to_numpy(zero_copy_only=False)[ord_lib]
+        if "Stripped.Sequence" in lib_tbl.column_names
+        else None
+    )
+    stripped_seq_all = extract_canonical_stripped_seqs(prec_str, raw_stripped_col)
     is_decoy = lib_tbl["is_decoy"].to_numpy(zero_copy_only=False)[ord_lib].astype(bool)
     pg_arr = lib_tbl["Protein.Group"].to_numpy(zero_copy_only=False)[ord_lib]
     genes_arr = lib_tbl["Genes"].to_numpy(zero_copy_only=False)[ord_lib]
@@ -219,8 +251,16 @@ def score_joint_pass2_cohort(
     ).astype(np.float32)
 
     global_prec_qval = compute_tdc_qvalues(global_cohort_score, is_decoy, global_seen)
-    global_pg_qval_map, _, _ = compute_picked_protein_fdr(
-        global_cohort_score, is_decoy, global_seen, pg_arr, proto_arr
+    eff_use_seq_pg = bool(use_stripped_seq_pg_fdr or stratify_pg_fdr)
+    global_pg_qval_map, _, _, pg_fdr_details = compute_picked_protein_fdr(
+        global_cohort_score,
+        is_decoy,
+        global_seen,
+        pg_arr,
+        proto_arr,
+        stripped_seq=(stripped_seq_all if eff_use_seq_pg else None),
+        stratify_by_peptide_count=bool(stratify_pg_fdr),
+        return_details=True,
     )
     n_global_prec_1pct = int(np.sum((~is_decoy) & global_seen & (global_prec_qval <= global_fdr)))
 
@@ -595,8 +635,10 @@ def score_joint_pass2_cohort(
     tgt_pgs = pg_arr[target_global_ids]
     tgt_genes = genes_arr[target_global_ids]
     tgt_proto = proto_arr[target_global_ids]
+    tgt_stripped = stripped_seq_all[target_global_ids]
     pg_to_rows: Dict[str, List[int]] = {}
     pg_to_gene: Dict[str, str] = {}
+    pg_to_seq_set: Dict[str, set] = {}
     for row_i in range(n_tgt_global):
         if not tgt_proto[row_i]:
             continue
@@ -604,8 +646,11 @@ def score_joint_pass2_cohort(
         if not pg or global_pg_qval_map.get(pg, 1.0) > global_fdr:
             continue
         pg_to_rows.setdefault(pg, []).append(row_i)
+        pg_to_seq_set.setdefault(pg, set()).add(str(tgt_stripped[row_i]))
         if pg not in pg_to_gene:
             pg_to_gene[pg] = str(tgt_genes[row_i])
+    pg_n_distinct_peps: Dict[str, int] = {pg: len(sset) for pg, sset in pg_to_seq_set.items()}
+    pg_qvals_passing: Dict[str, float] = {pg: float(global_pg_qval_map.get(pg, 1.0)) for pg in pg_to_rows}
 
     tgt_w3 = np.stack(
         [lib_w0[target_global_ids], lib_w1[target_global_ids], lib_w2[target_global_ids]], axis=1
@@ -655,6 +700,10 @@ def score_joint_pass2_cohort(
             timings_sec=timings,
             base_frag_corr=base_frag_corr,
             cand_fcorr=np.zeros((0, 6), dtype=np.float16),
+            pg_qval_map=pg_qvals_passing,
+            pg_n_distinct_peps=pg_n_distinct_peps,
+            pg_fdr_details=pg_fdr_details,
+            target_stripped_seqs=tgt_stripped,
         )
 
     all_mfeat = np.concatenate(mbr_cand_feat_list, axis=0)
@@ -668,27 +717,48 @@ def score_joint_pass2_cohort(
     all_mfcorr = np.concatenate(mbr_cand_fcorr_list, axis=0)
     all_mms1 = np.concatenate(mbr_cand_ms1_list)
 
-    fold_mod = max(1, n_half)
-    all_mfold = (all_mpid % fold_mod) % 3
+    cfm = cv_fold_mode.strip().lower()
+    if cfm not in ("precursor_id", "sequence"):
+        raise ValueError(f"Unsupported cv_fold_mode={cv_fold_mode!r}; choose 'precursor_id' or 'sequence'")
+    if cfm == "sequence":
+        lib_fold_lut = np.fromiter(
+            (int(fnv1a_64(str(sq)) % 3) for sq in stripped_seq_all.tolist()),
+            dtype=np.int32,
+            count=n_lib,
+        )
+        all_mfold = lib_fold_lut[all_mpid]
+        pos_s1_fold = (
+            lib_fold_lut[np.concatenate(pos_train_pid_list)]
+            if pos_train_pid_list
+            else np.zeros((0,), dtype=np.int32)
+        )
+        s1_neg_fold = (
+            lib_fold_lut[np.concatenate(s1_neg_train_pid_list)]
+            if s1_neg_train_pid_list
+            else np.zeros((0,), dtype=np.int32)
+        )
+    else:
+        fold_mod = max(1, n_half)
+        all_mfold = (all_mpid % fold_mod) % 3
+        pos_s1_fold = (
+            (np.concatenate(pos_train_pid_list) % fold_mod) % 3
+            if pos_train_pid_list
+            else np.zeros((0,), dtype=np.int32)
+        )
+        s1_neg_fold = (
+            (np.concatenate(s1_neg_train_pid_list) % fold_mod) % 3
+            if s1_neg_train_pid_list
+            else np.zeros((0,), dtype=np.int32)
+        )
     pos_s1_feat = (
         np.concatenate(pos_train_feat_list, axis=0)
         if pos_train_feat_list
         else np.zeros((0, 19), dtype=np.float16)
     )
-    pos_s1_fold = (
-        (np.concatenate(pos_train_pid_list) % fold_mod) % 3
-        if pos_train_pid_list
-        else np.zeros((0,), dtype=np.int32)
-    )
     s1_neg_feat = (
         np.concatenate(s1_neg_train_feat_list, axis=0)
         if s1_neg_train_feat_list
         else np.zeros((0, 19), dtype=np.float16)
-    )
-    s1_neg_fold = (
-        (np.concatenate(s1_neg_train_pid_list) % fold_mod) % 3
-        if s1_neg_train_pid_list
-        else np.zeros((0,), dtype=np.int32)
     )
 
     # Scale-invariant analytical Round-0 seed score (zero stage1_score cliff & scale-invariant!)
@@ -919,6 +989,10 @@ def score_joint_pass2_cohort(
         timings_sec=timings,
         base_frag_corr=base_frag_corr,
         cand_fcorr=all_mfcorr,
+        pg_qval_map=pg_qvals_passing,
+        pg_n_distinct_peps=pg_n_distinct_peps,
+        pg_fdr_details=pg_fdr_details,
+        target_stripped_seqs=tgt_stripped,
     )
 
 
@@ -928,12 +1002,30 @@ def materialize_joint_pass2_tensors(
     max_local_pep: float = 0.12,
     use_joint_run_fdr: bool = True,
     require_clean_quant_signal: bool = True,
+    new_pg_cell_gate: str = "marginal",
     verbose: bool = True,
 ):
     """
     Materialize `Stage2PreparedTensors` from a pre-scored `JointPass2ScoredState` in < 0.3 s!
+
+    Parameters
+    ----------
+    new_pg_cell_gate:
+        Controls MBR acceptance specifically for transfers that fill a previously absent
+        `(Protein.Group, run)` cell (0 Stage-1 proteotypic precursors in that run):
+          - `"marginal"`     : require `marginal_q <= mbr_fdr` (default; 1% marginal FDR on rescued set)
+          - `"joint"`        : legacy v2.2 gate identical to existing-PG precursor reinforcement
+          - `"marginal_pep"` : require `(marginal_q <= mbr_fdr) & (local_pep <= max_local_pep)`
+          - `"block"`        : disallow creating brand-new PG x run cells via MBR alone
     """
     from .stage2_cohort import Stage2PreparedTensors
+
+    npg_gate = new_pg_cell_gate.strip().lower()
+    if npg_gate not in ("joint", "marginal", "marginal_pep", "block"):
+        raise ValueError(
+            f"Unsupported new_pg_cell_gate={new_pg_cell_gate!r}; "
+            "choose 'joint', 'marginal', 'marginal_pep', or 'block'"
+        )
 
     t0 = time.perf_counter()
     s1_frag_areas = state.base_frag_areas.copy()
@@ -945,7 +1037,20 @@ def materialize_joint_pass2_tensors(
 
     n_runs = len(state.run_names)
     n_tgt_global = len(state.target_global_ids)
+    n_pgs = len(state.pg_names)
     n_mbr_rescued = 0
+    n_mbr_existing_pg_precs = 0
+    n_mbr_new_pg_precs = 0
+
+    # Pre-MBR PG x run presence matrix & fast target-row -> PG-index lookup
+    base_pg_present = np.zeros((n_pgs, n_runs), dtype=bool)
+    trow_to_pg_idx = np.full((n_tgt_global,), -1, dtype=np.int32)
+    for k_pg, pg in enumerate(state.pg_names):
+        rows = state.pg_to_rows.get(pg, ())
+        if rows:
+            r_arr = np.asarray(rows, dtype=np.int64)
+            trow_to_pg_idx[r_arr] = k_pg
+            base_pg_present[k_pg] = state.base_present[r_arr, :].any(axis=0)
 
     if len(state.cand_scores) > 0:
         if use_joint_run_fdr:
@@ -961,16 +1066,42 @@ def materialize_joint_pass2_tensors(
         else:
             quant_ok = state.cand_farea.sum(axis=1) > 0.0
 
-        accept = (~state.cand_is_decoy) & (state.cand_trow >= 0) & fdr_pass & quant_ok
+        # Distinguish existing-PG precursor reinforcement vs brand-new PG x run cell creation
+        cand_is_tgt = (~state.cand_is_decoy) & (state.cand_trow >= 0)
+        cand_pg_idx = np.where(cand_is_tgt, trow_to_pg_idx[np.maximum(state.cand_trow, 0)], -1)
+        has_pg = cand_pg_idx >= 0
+        is_new_pg_cell = np.zeros((len(state.cand_scores),), dtype=bool)
+        if np.any(has_pg):
+            h_pos = np.flatnonzero(has_pg)
+            is_new_pg_cell[h_pos] = ~base_pg_present[cand_pg_idx[h_pos], state.cand_run[h_pos]]
+
+        if npg_gate == "joint":
+            eff_fdr_pass = fdr_pass
+        elif npg_gate == "marginal":
+            eff_fdr_pass = np.where(is_new_pg_cell, state.marginal_qvals <= mbr_fdr, fdr_pass)
+        elif npg_gate == "marginal_pep":
+            eff_fdr_pass = np.where(
+                is_new_pg_cell,
+                (state.marginal_qvals <= mbr_fdr) & (state.local_pep <= max_local_pep),
+                fdr_pass,
+            )
+        else:  # block
+            eff_fdr_pass = np.where(is_new_pg_cell, False, fdr_pass)
+
+        accept = cand_is_tgt & eff_fdr_pass & quant_ok
+        n_mbr_existing_pg_precs = int(np.sum(accept & (~is_new_pg_cell)))
+        n_mbr_new_pg_precs = int(np.sum(accept & is_new_pg_cell))
         if verbose:
             mode_tag = f"JointQ<={mbr_fdr:.3f}+PEP<={max_local_pep:.2f}" if use_joint_run_fdr else f"MargQ<={mbr_fdr:.3f}"
+            gate_tag = f",newPG={npg_gate}" if npg_gate != "joint" else ""
             print(
-                f"  [Stage 2 Joint Pass-2 MBR ({mode_tag})] "
+                f"  [Stage 2 Joint Pass-2 MBR ({mode_tag}{gate_tag})] "
                 f"irt_mad: {state.raw_irt_mad:.4f} -> {state.aligned_irt_mad:.4f} (gate ±{state.irt_gate:.3f}) | "
                 f"S1_onRT: T={state.n_s1_targets_on_rt:,}, D={state.n_s1_paired_decoys_on_rt:,} "
                 f"(S1_FDP={100.0*state.n_s1_paired_decoys_on_rt/max(1,state.n_s1_targets_on_rt):.2f}%) | "
                 f"cands: T={int((~state.cand_is_decoy).sum()):,}, D={int(state.cand_is_decoy.sum()):,}, "
-                f"pi0={state.null_scale_missing:.3f} -> rescued=+{int(accept.sum()):,}"
+                f"pi0={state.null_scale_missing:.3f} -> rescued=+{int(accept.sum()):,} "
+                f"(existingPG=+{n_mbr_existing_pg_precs:,}, newPG_precs=+{n_mbr_new_pg_precs:,})"
             )
         if np.any(accept):
             ar_t = state.cand_trow[accept]
@@ -984,6 +1115,15 @@ def materialize_joint_pass2_tensors(
             s1_present[ar_t, ar_r] = True
             s1_obs_pep[ar_t, ar_r] = np.maximum(state.local_pep[accept], 1e-3).astype(np.float16)
             n_mbr_rescued = int(accept.sum())
+
+    # Post-MBR PG x run presence -> exact mask of brand-new PG x run cells filled solely by MBR
+    post_pg_present = np.zeros((n_pgs, n_runs), dtype=bool)
+    for k_pg, pg in enumerate(state.pg_names):
+        rows = state.pg_to_rows.get(pg, ())
+        if rows:
+            post_pg_present[k_pg] = s1_present[np.asarray(rows, dtype=np.int64), :].any(axis=0)
+    pg_cell_mbr_only = post_pg_present & (~base_pg_present)
+    n_mbr_new_pg_cells = int(pg_cell_mbr_only.sum())
 
     # Iron Rule B: Cohort-Locked Clean Fragment Subset across Stage-1-confident runs (or all present runs)
     # Use Stage-1 base_present to define each precursor's reliable clean fragment subset so rescued cells
@@ -1039,4 +1179,10 @@ def materialize_joint_pass2_tensors(
         timings_sec=tm,
         s1_frag_corr=s1_frag_corr,
         s1_obs_pep=s1_obs_pep,
+        pg_qval_map=state.pg_qval_map,
+        pg_n_distinct_peps=state.pg_n_distinct_peps,
+        n_mbr_new_pg_cells=n_mbr_new_pg_cells,
+        n_mbr_existing_pg_precs=n_mbr_existing_pg_precs,
+        n_mbr_new_pg_precs=n_mbr_new_pg_precs,
+        pg_cell_mbr_only=pg_cell_mbr_only,
     )

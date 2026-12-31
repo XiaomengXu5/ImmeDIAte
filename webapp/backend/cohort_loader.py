@@ -147,7 +147,15 @@ class LoadedCohort:
         # 1. Load PG Matrix
         if self.paths.pg_matrix_path and self.paths.pg_matrix_path.is_file():
             self.pg_df = pl.read_csv(self.paths.pg_matrix_path, separator="\t", infer_schema_length=2000)
-            meta_cols = {"Protein.Group", "Genes", "Protein.Ids", "Protein.Names", "First.Protein.Description"}
+            meta_cols = {
+                "Protein.Group",
+                "Genes",
+                "Protein.Ids",
+                "Protein.Names",
+                "First.Protein.Description",
+                "N.Sequences",
+                "N.Proteotypic.Sequences",
+            }
             self.run_names = [c for c in self.pg_df.columns if c not in meta_cols]
             self.pg_ids = np.asarray(
                 self.pg_df["Protein.Group"].cast(pl.String).fill_null("").to_list(), dtype=object

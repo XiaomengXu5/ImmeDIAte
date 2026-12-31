@@ -190,6 +190,11 @@ def main() -> int:
             {
                 "precursor_id": td_lib.precursor_id,
                 "Precursor.Id": td_lib.precursor_str_ids.tolist(),
+                "Stripped.Sequence": (
+                    td_lib.stripped_seq.tolist()
+                    if td_lib.stripped_seq is not None
+                    else td_lib.precursor_str_ids.tolist()
+                ),
                 "is_decoy": td_lib.is_decoy,
                 "Protein.Group": td_lib.protein_group.tolist(),
                 "Genes": td_lib.genes.tolist(),
