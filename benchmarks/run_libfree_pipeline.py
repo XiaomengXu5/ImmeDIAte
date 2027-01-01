@@ -47,6 +47,7 @@ from rtdia.speclib import (  # noqa: E402
     load_spectral_library,
     precompute_library_decoy_frag_mz,
 )
+from rtdia.logging_utils import resolve_log_path, tee_console_and_log  # noqa: E402
 from rtdia.stage2_cohort import run_stage2_cohort  # noqa: E402
 
 
@@ -214,8 +215,21 @@ def main() -> int:
         action="store_true",
         help="Stop after generating rtdia_empirical.parquet (skip Pass-2 cohort Stage 1 + Stage 2)",
     )
+    parser.add_argument(
+        "--log-file",
+        default=None,
+        help="Mirror live console output to this UTF-8 log file (default: <out_dir>/<out_prefix>.log; pass 'none' to disable)",
+    )
     args = parser.parse_args()
 
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = resolve_log_path(args.log_file, out_dir / f"{args.out_prefix}.log")
+    with tee_console_and_log(log_path, append=bool(args.skip_existing)):
+        return _run_libfree_main(args)
+
+
+def _run_libfree_main(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     pred_lib_path = Path(args.predicted_lib) if args.predicted_lib else (out_dir / "predicted_lib.parquet")

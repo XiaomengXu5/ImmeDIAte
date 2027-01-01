@@ -42,6 +42,10 @@ class TestImmediateCLI(unittest.TestCase):
         self.assertEqual(cmd_h, "build-lib")
         self.assertNotIn("--stop-after-distill", rest_h)
 
+        # `app` and its alias `desktop` both dispatch to `app`
+        self.assertEqual(build_dispatch_plan(["app", "--demo"]), ("app", ["--demo"]))
+        self.assertEqual(build_dispatch_plan(["desktop", "--demo"]), ("app", ["--demo"]))
+
         # Unknown command raises ValueError
         with self.assertRaises(ValueError):
             build_dispatch_plan(["nonexistent"])
@@ -66,6 +70,45 @@ class TestImmediateCLI(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("--fasta", proc.stdout)
         self.assertIn("--out", proc.stdout)
+        self.assertIn("--log-file", proc.stdout)
+
+    def test_live_console_and_utf8_log_tee_handles_gbk_and_restores_streams(self) -> None:
+        import io
+        import tempfile
+        from rtdia.logging_utils import resolve_log_path, tee_console_and_log
+
+        class _GbkConsole(io.StringIO):
+            encoding = "gbk"
+
+            def write(self, s: str) -> int:
+                s.encode("gbk")  # raises UnicodeEncodeError on non-GBK glyphs
+                return super().write(s)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            self.assertIsNone(resolve_log_path("none", td_p / "a.log"))
+            log_p = resolve_log_path(None, td_p / "run.log")
+            self.assertEqual(log_p, td_p / "run.log")
+
+            orig_out, orig_err = sys.stdout, sys.stderr
+            fake_out, fake_err = _GbkConsole(), _GbkConsole()
+            sys.stdout, sys.stderr = fake_out, fake_err
+            try:
+                with tee_console_and_log(log_p):
+                    print("Pass-1 Δmz=0.000 ±0.05 ✓")
+                    print("warn line", file=sys.stderr)
+            finally:
+                cur_out, cur_err = sys.stdout, sys.stderr
+                sys.stdout, sys.stderr = orig_out, orig_err
+
+            self.assertIs(cur_out, fake_out)
+            self.assertIs(cur_err, fake_err)
+            # Console received GBK-safe output without crashing; UTF-8 file keeps exact glyphs
+            self.assertIn("Pass-1", fake_out.getvalue())
+            self.assertIn("warn line", fake_err.getvalue())
+            logged = log_p.read_text(encoding="utf-8")
+            self.assertIn("Pass-1 Δmz=0.000 ±0.05 ✓", logged)
+            self.assertIn("warn line", logged)
 
 
 if __name__ == "__main__":

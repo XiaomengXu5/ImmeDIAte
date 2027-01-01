@@ -34,6 +34,7 @@ from rtdia.gpuquant import read_gpuquant_metadata  # noqa: E402
 from rtdia.protocol import CsrRunView  # noqa: E402
 from rtdia.search_stage1 import run_stage1_search  # noqa: E402
 from rtdia.speclib import build_1to1_target_decoy_library, load_spectral_library  # noqa: E402
+from rtdia.logging_utils import resolve_log_path, tee_console_and_log  # noqa: E402
 from rtdia.stage2_cohort import run_stage2_cohort  # noqa: E402
 
 
@@ -136,8 +137,21 @@ def main() -> int:
         choices=["none", "staver"],
         help="Optional strictly isolated downstream clinical/multi-batch postprocess hook (default: none)",
     )
+    parser.add_argument(
+        "--log-file",
+        default=None,
+        help="Mirror live console output to this UTF-8 log file (default: <out_dir>/<out_prefix>.log; pass 'none' to disable)",
+    )
     args = parser.parse_args()
 
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = resolve_log_path(args.log_file, out_dir / f"{args.out_prefix}.log")
+    with tee_console_and_log(log_path, append=bool(args.skip_existing)):
+        return _run_cohort_main(args)
+
+
+def _run_cohort_main(args: argparse.Namespace) -> int:
     raw_dir = Path(args.raw_dir)
     out_dir = Path(args.out_dir)
     gq_dir = out_dir / "gpuquant"

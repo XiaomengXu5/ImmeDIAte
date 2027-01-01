@@ -1184,49 +1184,59 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--max-prec-mz", type=float, default=980.0)
     parser.add_argument("--min-frag-mz", type=float, default=200.0)
     parser.add_argument("--max-frag-mz", type=float, default=1800.0)
+    parser.add_argument(
+        "--log-file",
+        default=None,
+        help="Mirror live console output to this UTF-8 log file (default: <out>.log; pass 'none' to disable)",
+    )
     args = parser.parse_args(argv)
 
-    if args.finetune_rt_from:
-        if not args.base_predicted_lib:
-            raise ValueError("--base-predicted-lib is required when --finetune-rt-from is set.")
-        finetune_predicted_library_rt(
-            predicted_lib_parquet=args.base_predicted_lib,
-            empirical_lib_parquet=args.finetune_rt_from,
+    from .logging_utils import resolve_log_path, tee_console_and_log
+
+    out_path = Path(args.out)
+    log_path = resolve_log_path(args.log_file, out_path.with_suffix(".log"))
+    with tee_console_and_log(log_path):
+        if args.finetune_rt_from:
+            if not args.base_predicted_lib:
+                raise ValueError("--base-predicted-lib is required when --finetune-rt-from is set.")
+            finetune_predicted_library_rt(
+                predicted_lib_parquet=args.base_predicted_lib,
+                empirical_lib_parquet=args.finetune_rt_from,
+                out_parquet=args.out,
+                peptdeep_home=args.peptdeep_home,
+                device=args.device,
+                n_train_psms=args.rt_train_psms,
+                epochs=args.rt_epochs,
+            )
+            return 0
+
+        if not args.fasta:
+            raise ValueError("--fasta is required unless --finetune-rt-from is specified.")
+
+        charges = tuple(int(x.strip()) for x in args.charges.split(",") if x.strip())
+        predict_fasta_spectral_library(
+            fasta_path=args.fasta,
             out_parquet=args.out,
             peptdeep_home=args.peptdeep_home,
             device=args.device,
-            n_train_psms=args.rt_train_psms,
-            epochs=args.rt_epochs,
+            nce=args.nce,
+            instrument=args.instrument,
+            batch_size=args.batch_size,
+            min_len=args.min_len,
+            max_len=args.max_len,
+            max_missed_cleavages=args.missed_cleavages,
+            met_excision=not args.no_met_excision,
+            allow_proline_cleavage=not args.no_proline_cleavage,
+            var_ox_m=args.ox_m,
+            var_nterm_acetyl=args.nterm_acetyl,
+            max_var_mods=args.max_var_mods,
+            charges=charges,
+            min_prec_mz=args.min_prec_mz,
+            max_prec_mz=args.max_prec_mz,
+            min_frag_mz=args.min_frag_mz,
+            max_frag_mz=args.max_frag_mz,
         )
         return 0
-
-    if not args.fasta:
-        raise ValueError("--fasta is required unless --finetune-rt-from is specified.")
-
-    charges = tuple(int(x.strip()) for x in args.charges.split(",") if x.strip())
-    predict_fasta_spectral_library(
-        fasta_path=args.fasta,
-        out_parquet=args.out,
-        peptdeep_home=args.peptdeep_home,
-        device=args.device,
-        nce=args.nce,
-        instrument=args.instrument,
-        batch_size=args.batch_size,
-        min_len=args.min_len,
-        max_len=args.max_len,
-        max_missed_cleavages=args.missed_cleavages,
-        met_excision=not args.no_met_excision,
-        allow_proline_cleavage=not args.no_proline_cleavage,
-        var_ox_m=args.ox_m,
-        var_nterm_acetyl=args.nterm_acetyl,
-        max_var_mods=args.max_var_mods,
-        charges=charges,
-        min_prec_mz=args.min_prec_mz,
-        max_prec_mz=args.max_prec_mz,
-        min_frag_mz=args.min_frag_mz,
-        max_frag_mz=args.max_frag_mz,
-    )
-    return 0
 
 
 if __name__ == "__main__":

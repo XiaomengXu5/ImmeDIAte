@@ -40,10 +40,23 @@ def main() -> int:
     parser.add_argument("--soft-coel-prior", dest="soft_coel_prior", action="store_true", default=True)
     parser.add_argument("--no-soft-coel-prior", dest="soft_coel_prior", action="store_false")
     parser.add_argument("--postprocess", default="none", choices=["none", "staver"])
+    parser.add_argument(
+        "--log-file",
+        default=None,
+        help="Mirror live console output to this UTF-8 log file (default: <out_dir>/<out_prefix>.stage2.log; pass 'none' to disable)",
+    )
     args = parser.parse_args()
 
     cohort_dir = Path(args.cohort_dir).expanduser().resolve()
     out_dir = Path(args.out_dir).expanduser().resolve() if args.out_dir else cohort_dir
+    from rtdia.logging_utils import resolve_log_path, tee_console_and_log
+
+    log_path = resolve_log_path(args.log_file, out_dir / f"{args.out_prefix}.stage2.log")
+    with tee_console_and_log(log_path):
+        return _run_stage2_main(args, cohort_dir, out_dir)
+
+
+def _run_stage2_main(args: argparse.Namespace, cohort_dir: Path, out_dir: Path) -> int:
     gq_dir = cohort_dir / "gpuquant"
     gq_files = sorted(gq_dir.glob("*.gpuquant")) if gq_dir.is_dir() else sorted(cohort_dir.glob("*.gpuquant"))
     if not gq_files:
