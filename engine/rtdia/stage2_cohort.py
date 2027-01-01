@@ -50,6 +50,8 @@ class Stage2CohortResult:
     pr_matrix_path: Optional[Path] = None
     postprocess_pg_matrix_path: Optional[Path] = None
     postprocess_backend: Optional[str] = None
+    n_primary_proteins_2plus_pep: int = 0
+    primary_pg_matrix_path: Optional[Path] = None
 
 
 @dataclass
@@ -124,8 +126,9 @@ def solve_maxlfq_protein(
             out[active[0]] = float(vals[:3].sum())
         return out
 
-    # Rank transitions by completeness * log2(1 + median_intensity) and cap to Top-max_transitions
-    if p_cnt > max_transitions:
+    # Rank transitions by completeness * log2(1 + median_intensity) and cap to Top-max_transitions.
+    # Consistent with SEB-Huber-BTF, max_transitions <= 0 disables truncation (uses all transitions).
+    if max_transitions > 0 and p_cnt > max_transitions:
         obs_cnt = np.isfinite(sub_log).sum(axis=1)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
@@ -891,7 +894,8 @@ def quantify_prepared_cohort(
             trans_2d = np.transpose(trans_3d, (0, 2, 1)).reshape(-1, n_runs).astype(np.float64)
             ref_2d = prep.pr_quant_final[rows, :].astype(np.float64)
             pg_mat[k_pg] = solve_maxlfq_protein(trans_2d, scale_ref_mat=ref_2d, max_transitions=eff_max_t)
-        detail = f"maxlfq(T={eff_max_t})"
+        t_tag = "all" if eff_max_t <= 0 else str(eff_max_t)
+        detail = f"maxlfq(T={t_tag})"
 
     solve_sec = time.perf_counter() - t0
     return pg_mat, solve_sec, detail
@@ -965,7 +969,7 @@ def run_stage2_cohort(
     timings["maxlfq_solve_s"] = q_elapsed
 
     # ------------------------------------------------------------------
-    # STEP D: Export DIA-NN-Compatible `pg_matrix.tsv` & `pr_matrix.tsv`
+    # STEP D: Export DIA-NN-Compatible `pg_matrix.tsv` (+ Primary `>=2-pep`) & `pr_matrix.tsv`
     # ------------------------------------------------------------------
     t0 = time.perf_counter()
     npep_map = prep.pg_n_distinct_peps
@@ -977,15 +981,24 @@ def run_stage2_cohort(
             len({str(tgt_stripped[r_idx]) for r_idx in prep.pg_to_rows.get(p, ()) if str(tgt_stripped[r_idx])})
             for p in prep.pg_names
         ]
+    reporting_tier_col = [
+        "primary_2plus_pep" if ns >= 2 else "exploratory_1pep" for ns in n_seqs_col
+    ]
+    n_primary_2p = sum(1 for ns in n_seqs_col if ns >= 2)
     pg_cols: Dict[str, object] = {
         "Protein.Group": prep.pg_names,
         "Genes": [prep.pg_to_gene[p] for p in prep.pg_names],
         "N.Sequences": n_seqs_col,
+        "Reporting.Tier": reporting_tier_col,
     }
     for r_i, rname in enumerate(prep.run_names):
         pg_cols[rname] = pg_mat[:, r_i]
+    pg_df_all = pl.DataFrame(pg_cols)
     pg_out_path = out_root / f"{out_prefix}.pg_matrix.tsv"
-    pl.DataFrame(pg_cols).write_csv(pg_out_path, separator="\t")
+    pg_df_all.write_csv(pg_out_path, separator="\t")
+
+    primary_pg_out_path = out_root / f"{out_prefix}.pg_matrix.primary.tsv"
+    pg_df_all.filter(pl.col("N.Sequences") >= 2).write_csv(primary_pg_out_path, separator="\t")
 
     pr_out_path: Optional[Path] = None
     if write_pr_matrix:
@@ -1034,4 +1047,6 @@ def run_stage2_cohort(
         pr_matrix_path=pr_out_path,
         postprocess_pg_matrix_path=(pp_res.output_pg_path if pp_res is not None else None),
         postprocess_backend=(pp_res.backend_detail if pp_res is not None else None),
+        n_primary_proteins_2plus_pep=n_primary_2p,
+        primary_pg_matrix_path=primary_pg_out_path,
     )

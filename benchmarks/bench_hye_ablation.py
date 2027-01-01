@@ -215,40 +215,110 @@ def run_part_a_btf_ablation(
         f"[Part A] Prepared {len(prep.pg_names):,} PGs x {len(prep.run_names)} runs in {time.perf_counter() - t0:.2f} s"
     )
 
+    # Two-Layer Fair Solver Comparison (v2.3.1):
+    #   - Layer 1 (Strict Identical Effective Input: hard ms2_trans_use + clean MS1,
+    #              soft_coel_prior=False, use_precursor_bridge=False, ALL transitions)
+    #   - Layer 2 (ImmeDIAte Full Pipeline Modules: soft_coel_prior=True, use_precursor_bridge=True)
     configs: List[Tuple[str, Dict[str, object]]] = [
         (
-            "BTF_Full",
-            dict(quant_backend="huber_irls", use_ms1=True, use_cauchy_polish=True, use_eb_weights=True, soft_coel_prior=True),
-        ),
-        (
-            "BTF_NoMS1",
-            dict(quant_backend="huber_irls", use_ms1=False, use_cauchy_polish=True, use_eb_weights=True, soft_coel_prior=True),
-        ),
-        (
-            "BTF_NoCauchy",
-            dict(quant_backend="huber_irls", use_ms1=True, use_cauchy_polish=False, use_eb_weights=True, soft_coel_prior=True),
-        ),
-        (
-            "BTF_NoEB",
-            dict(quant_backend="huber_irls", use_ms1=True, use_cauchy_polish=True, use_eb_weights=False, soft_coel_prior=True),
-        ),
-        (
-            "BTF_NoSoftCoel",
-            dict(quant_backend="huber_irls", use_ms1=True, use_cauchy_polish=True, use_eb_weights=True, soft_coel_prior=False),
-        ),
-        (
-            "SimpleAdditive_L2",
+            "L1_SimpleAdditive_L2",
             dict(
                 quant_backend="huber_irls",
+                max_transitions=0,
                 use_ms1=True,
+                soft_coel_prior=False,
+                use_precursor_bridge=False,
                 use_huber_loss=False,
                 use_cauchy_polish=False,
                 use_eb_weights=False,
-                soft_coel_prior=False,
             ),
         ),
-        ("MaxLFQ", dict(quant_backend="maxlfq")),
-        ("DirectLFQ", dict(quant_backend="directlfq")),
+        (
+            "L1_Huber_NoEB",
+            dict(
+                quant_backend="huber_irls",
+                max_transitions=0,
+                use_ms1=True,
+                soft_coel_prior=False,
+                use_precursor_bridge=False,
+                use_huber_loss=True,
+                use_cauchy_polish=False,
+                use_eb_weights=False,
+            ),
+        ),
+        (
+            "L1_BTF_GeomEB_NoCauchy",
+            dict(
+                quant_backend="huber_irls",
+                max_transitions=0,
+                use_ms1=True,
+                soft_coel_prior=False,
+                use_precursor_bridge=False,
+                use_huber_loss=True,
+                use_cauchy_polish=False,
+                use_eb_weights=True,
+                eb_shrinkage_mode="geometric",
+            ),
+        ),
+        (
+            "L1_BTF_ArithEB_NoCauchy",
+            dict(
+                quant_backend="huber_irls",
+                max_transitions=0,
+                use_ms1=True,
+                soft_coel_prior=False,
+                use_precursor_bridge=False,
+                use_huber_loss=True,
+                use_cauchy_polish=False,
+                use_eb_weights=True,
+                eb_shrinkage_mode="arithmetic",
+            ),
+        ),
+        (
+            "L1_BTF_GeomEB_Cauchy",
+            dict(
+                quant_backend="huber_irls",
+                max_transitions=0,
+                use_ms1=True,
+                soft_coel_prior=False,
+                use_precursor_bridge=False,
+                use_huber_loss=True,
+                use_cauchy_polish=True,
+                use_eb_weights=True,
+                eb_shrinkage_mode="geometric",
+            ),
+        ),
+        ("L1_MaxLFQ_AllTrans", dict(quant_backend="maxlfq", max_transitions=0)),
+        ("L1_MaxLFQ_Top32", dict(quant_backend="maxlfq", max_transitions=32)),
+        ("L1_DirectLFQ_Official", dict(quant_backend="directlfq", allow_directlfq_fallback=False)),
+        (
+            "L2_BTF_ArithEB_Full_v23",
+            dict(
+                quant_backend="huber_irls",
+                max_transitions=0,
+                use_ms1=True,
+                soft_coel_prior=True,
+                use_precursor_bridge=True,
+                use_huber_loss=True,
+                use_cauchy_polish=False,
+                use_eb_weights=True,
+                eb_shrinkage_mode="arithmetic",
+            ),
+        ),
+        (
+            "L2_BTF_GeomEB_Cauchy_v22",
+            dict(
+                quant_backend="huber_irls",
+                max_transitions=0,
+                use_ms1=True,
+                soft_coel_prior=True,
+                use_precursor_bridge=True,
+                use_huber_loss=True,
+                use_cauchy_polish=True,
+                use_eb_weights=True,
+                eb_shrinkage_mode="geometric",
+            ),
+        ),
     ]
 
     methods: List[Tuple[str, Path, Optional[float]]] = []

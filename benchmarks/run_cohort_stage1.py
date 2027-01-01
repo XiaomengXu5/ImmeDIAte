@@ -347,10 +347,11 @@ def main() -> int:
         f"PassB_MBR={s2.timings_sec['pass_b_mbr_quant_s']:.1f}s, "
         f"QuantSolve({args.quant_backend})={s2.timings_sec['quant_solve_s']:.1f}s)\n"
         f"  Global 1% Precursors     = {s2.n_global_precursors_1pct:,}\n"
-        f"  Global 1% Protein Groups = {s2.n_global_proteins_1pct:,}\n"
+        f"  Primary (>=2-pep) PGs    = {s2.n_primary_proteins_2plus_pep:,} (All nominal 1% PGs = {s2.n_global_proteins_1pct:,})\n"
         f"  Zero-Reread Top-3 MBR    = +{s2.n_mbr_rescued_entries:,} rescued entries "
         f"(completeness {100.0*s2.completeness_before_mbr:.1f}% -> {100.0*s2.completeness_after_mbr:.1f}%)\n"
-        f"  Exported PG Matrix       = {s2.pg_matrix_path}\n"
+        f"  Primary PG Matrix (>=2p) = {s2.primary_pg_matrix_path}\n"
+        f"  Full PG Matrix (All)     = {s2.pg_matrix_path}\n"
         f"=== TOTAL END-TO-END COHORT WALL TIME: {t_all/60.0:.2f} min ({t_all:.1f} s) ==="
     )
     return 0

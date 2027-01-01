@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0%20(MIT%20%2B%20No%20Claude)-blue.svg" alt="License: MITNC-1.0" /></a>
-  <a href="https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/v2.3.0"><img src="https://img.shields.io/badge/Release-v2.3.0-0D9488.svg" alt="Release v2.3.0" /></a>
+  <a href="https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/v2.3.1"><img src="https://img.shields.io/badge/Release-v2.3.1-0D9488.svg" alt="Release v2.3.1" /></a>
 </p>
 
 **ImmeDIAte** (`rtdia`) is a GPU-native, clean-room Data-Independent Acquisition (DIA) proteomics engine designed to run **spectral library prediction, empirical library distillation, fast library-based cohort search, zero-reread joint Match-Between-Runs (MBR), robust protein quantification (`SEB-Huber-BTF`), and offline chromatographic visualization** on a single consumer workstation GPU (e.g., NVIDIA RTX 3060 12 GB).
@@ -26,7 +26,8 @@
 | **An empirical `.parquet` library** (or our public HYE example library) | **Workflow 1: Fast Library Search** *(fastest start)* | `immediate search` |
 | **Human `.raw` runs** (no empirical library yet) | **Workflow 2: Download Pre-Predicted Human Library → Distill → Search** *(no `peptdeep` needed)* | `immediate build-lib` → `immediate search` |
 | **Custom FASTA** (mouse, yeast, multi-species, custom PTMs / m/z) | **Workflow 3: Predict from FASTA → Distill from `.raw` → Search** | `immediate predict-lib` → `immediate build-lib` → `immediate search` |
-| **Want to explore results / raw XICs locally on CPU** | **Offline Web Studio** *(includes built-in 12-run demo)* | `immediate web --demo` |
+| **Want a lightweight native desktop app (Search + Results)** | **ImmeDIAte Desktop App** *(Windows Search+Viewer / macOS CPU Viewer)* | `immediate app` *(or `--demo`)* |
+| **Want browser / LAN multi-user result exploration** | **Offline Web Studio** *(includes built-in 12-run demo)* | `immediate web --demo` |
 
 *(Need Workflows 2+3 combined into a single unattended command? Run `immediate run-libfree`. All legacy scripts under `benchmarks/` remain fully supported.)*
 
@@ -171,18 +172,23 @@ immediate search \
   --out-prefix my_cohort
 ```
 
-### Offline Visualization: ImmeDIAte Web Studio (`webapp/`)
+### Native Desktop App & Offline Web Studio (`webapp/`)
+
+ImmeDIAte ships with a **lightweight native desktop app** powered by `pywebview` (~2 MB, uses OS Edge WebView2 on Windows and WKWebView on macOS — zero Chromium bundle). Prebuilt offline frontend assets (`webapp/frontend/dist`) are ready to use with **no Node.js required on Windows workstations**:
 
 ```bash
-pip install -r webapp/requirements-web.txt
-cd webapp/frontend && npm install && npm run build && cd ../..
+# 1. Install lightweight desktop shell dependencies (once)
+pip install -r webapp/requirements-desktop.txt
 
-# Try immediately with the built-in 12-run demo cohort (pure CPU, no .raw needed)
-immediate web --port 8080 --demo
-
-# Or explore your own cohort output directory
-immediate web --host 0.0.0.0 --port 8080 --cohort ./my_cohort/out
+# 2. Launch native Desktop App (Windows: GPU Search + Result Studio; macOS: CPU Result Studio + Stage-2 Re-Quant)
+immediate app
+immediate app --demo                        # Built-in 12-run demo cohort (pure CPU, no .raw needed)
+immediate app --cohort ./my_cohort/out      # Open an existing cohort output folder directly
 ```
+
+- **One-Click Launchers**: [`scripts/launch_immediate_windows.bat`](scripts/launch_immediate_windows.bat) (Windows) and [`scripts/launch_immediate_macos.command`](scripts/launch_immediate_macos.command) (macOS).
+- **Browser / LAN Mode**: Run `immediate web --host 0.0.0.0 --port 8080 --cohort ./my_cohort/out` to share results over a lab network.
+- *(Only needed if modifying frontend source code: `cd webapp/frontend && npm install && npm run build`.)*
 
 ---
 
@@ -190,7 +196,7 @@ immediate web --host 0.0.0.0 --port 8080 --cohort ./my_cohort/out
 
 - **Full English Documentation**: [`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md)
 - **完整中文使用文档**: [`docs/DOCUMENTATION_ZH.md`](docs/DOCUMENTATION_ZH.md)
-- **ImmeDIAte Web Guide**: [`webapp/README.md`](webapp/README.md) | [`webapp/USER_GUIDE.md`](webapp/USER_GUIDE.md)
+- **Desktop App & Web Studio Guide**: [`webapp/README.md`](webapp/README.md) | [`webapp/USER_GUIDE.md`](webapp/USER_GUIDE.md)
 - **Run Unit Tests**:
   ```bash
   PYTHONPATH=engine:. python -m unittest discover -s tests -v

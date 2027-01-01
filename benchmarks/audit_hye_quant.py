@@ -60,6 +60,7 @@ META_COLS = {
     "First.Protein.Description",
     "N.Sequences",
     "N.Proteotypic.Sequences",
+    "Reporting.Tier",
     "pg",
     "protein_group",
     "pg_master",
@@ -805,10 +806,12 @@ def compute_paired_bootstrap_diff(
     true_fc: Optional[Dict[str, float]] = None,
     min_reps_per_cond: int = 2,
     n_boot: int = 1000,
+    fixed_quintile_map: Optional[Dict[str, int]] = None,
 ) -> Dict[str, float]:
     """
     Compute paired protein-level bootstrap 95% CIs (n_boot=1,000) for Method A minus Method B
-    on jointly quantified shared single-species proteins: ΔAnchoredSlope, ΔMedCV%, ΔHumanMAE.
+    on jointly quantified shared single-species proteins: ΔAnchoredSlope, ΔQ1Slope (when
+    `fixed_quintile_map` is provided), ΔMedCV%, ΔHumanMAE, ΔYeastMAE, and ΔEcoliMAE.
     """
     tfc = true_fc if true_fc is not None else {"HUMAN": 0.0, "YEAST": 2.0, "ECOLI": -2.0}
     true_span = float(tfc["YEAST"] - tfc["ECOLI"])
@@ -856,6 +859,8 @@ def compute_paired_bootstrap_diff(
     ya, yb = fc_a[y_m], fc_b[y_m]
     ea, eb = fc_a[e_m], fc_b[e_m]
     ha, hb = np.abs(fc_a[h_m] - tfc["HUMAN"]), np.abs(fc_b[h_m] - tfc["HUMAN"])
+    yma, ymb = np.abs(ya - tfc["YEAST"]), np.abs(yb - tfc["YEAST"])
+    ema, emb = np.abs(ea - tfc["ECOLI"]), np.abs(eb - tfc["ECOLI"])
 
     yi = rng.integers(0, len(ya), size=(n_boot, len(ya)))
     ei = rng.integers(0, len(ea), size=(n_boot, len(ea)))
@@ -864,13 +869,17 @@ def compute_paired_bootstrap_diff(
 
     d_slope = ((np.median(ya[yi], axis=1) - np.median(ea[ei], axis=1)) - (np.median(yb[yi], axis=1) - np.median(eb[ei], axis=1))) / true_span
     d_hmae = np.mean(ha[hi], axis=1) - np.mean(hb[hi], axis=1)
+    d_ymae = np.mean(yma[yi], axis=1) - np.mean(ymb[yi], axis=1)
+    d_emae = np.mean(ema[ei], axis=1) - np.mean(emb[ei], axis=1)
     d_cv = np.nanmedian(cv_a[ci], axis=1) - np.nanmedian(cv_b[ci], axis=1)
 
     pt_slope = ((float(np.median(ya)) - float(np.median(ea))) - (float(np.median(yb)) - float(np.median(eb)))) / true_span
     pt_hmae = float(np.mean(ha) - np.mean(hb))
+    pt_ymae = float(np.mean(yma) - np.mean(ymb))
+    pt_emae = float(np.mean(ema) - np.mean(emb))
     pt_cv = float(np.nanmedian(cv_a) - np.nanmedian(cv_b))
 
-    return {
+    out: Dict[str, float] = {
         "n_paired": len(common),
         "d_slope": pt_slope,
         "d_slope_lo": float(np.percentile(d_slope, 2.5)),
@@ -881,7 +890,29 @@ def compute_paired_bootstrap_diff(
         "d_hmae": pt_hmae,
         "d_hmae_lo": float(np.percentile(d_hmae, 2.5)),
         "d_hmae_hi": float(np.percentile(d_hmae, 97.5)),
+        "d_ymae": pt_ymae,
+        "d_ymae_lo": float(np.percentile(d_ymae, 2.5)),
+        "d_ymae_hi": float(np.percentile(d_ymae, 97.5)),
+        "d_emae": pt_emae,
+        "d_emae_lo": float(np.percentile(d_emae, 2.5)),
+        "d_emae_hi": float(np.percentile(d_emae, 97.5)),
     }
+
+    if fixed_quintile_map is not None:
+        qb = np.array([int(fixed_quintile_map.get(p, 0)) for p in common], dtype=np.int32)
+        q1y_m = y_m & (qb == 1)
+        q1e_m = e_m & (qb == 1)
+        if int(q1y_m.sum()) >= 5 and int(q1e_m.sum()) >= 5:
+            q1ya, q1yb = fc_a[q1y_m], fc_b[q1y_m]
+            q1ea, q1eb = fc_a[q1e_m], fc_b[q1e_m]
+            q1yi = rng.integers(0, len(q1ya), size=(n_boot, len(q1ya)))
+            q1ei = rng.integers(0, len(q1ea), size=(n_boot, len(q1ea)))
+            d_q1s = ((np.median(q1ya[q1yi], axis=1) - np.median(q1ea[q1ei], axis=1)) - (np.median(q1yb[q1yi], axis=1) - np.median(q1eb[q1ei], axis=1))) / true_span
+            pt_q1s = ((float(np.median(q1ya)) - float(np.median(q1ea))) - (float(np.median(q1yb)) - float(np.median(q1eb)))) / true_span
+            out["d_q1_slope"] = pt_q1s
+            out["d_q1_slope_lo"] = float(np.percentile(d_q1s, 2.5))
+            out["d_q1_slope_hi"] = float(np.percentile(d_q1s, 97.5))
+    return out
 
 
 def _print_method_report(label: str, scope: str, res: Dict[str, object]) -> None:
@@ -1046,6 +1077,12 @@ def main() -> int:
     )
     parser.add_argument("--tsv-out", default=None, help="Optional summary TSV output path")
     parser.add_argument("--json-out", default=None, help="Optional detailed JSON output path")
+    parser.add_argument(
+        "--strict-common-quant",
+        action="store_true",
+        help="Restrict SHARED_ONLY & paired CIs strictly to proteins jointly quantified (>=min-reps/cond) by EVERY method",
+    )
+    parser.add_argument("--manifest-out", default=None, help="Optional TSV listing shared-set PG IDs, species, and consensus Q1..Q5 bins")
     args = parser.parse_args()
 
     methods: List[Tuple[str, Path]] = []
@@ -1104,6 +1141,17 @@ def main() -> int:
     # Strictly Shared-Protein Head-to-Head (eliminates survivor bias when >= 2 methods supplied)
     if len(methods) >= 2:
         shared_pgs = set.intersection(*pg_sets)
+        if args.strict_common_quant:
+            # Further intersect to proteins jointly quantified (>=min_reps/cond) in EVERY supplied method
+            joint_quant_sets: List[Set[str]] = []
+            for _, pth in methods:
+                pns_q, ma_q, mb_q, _, _ = load_pg_matrix_for_hye(pth, args.cond_a_regex, args.cond_b_regex)
+                ok_a = (np.isfinite(ma_q) & (ma_q > 0.0)).sum(axis=1) >= args.min_reps
+                ok_b = (np.isfinite(mb_q) & (mb_q > 0.0)).sum(axis=1) >= args.min_reps
+                joint_quant_sets.append(
+                    {pns_q[i] for i in np.flatnonzero(ok_a & ok_b) if classify_hye_protein_group(pns_q[i], acc_to_sp) in SPECIES_ORDER}
+                )
+            shared_pgs = set.intersection(shared_pgs, *joint_quant_sets)
         cons_q_map = build_consensus_abundance_quintiles(
             methods,
             shared_pgs,
@@ -1111,10 +1159,26 @@ def main() -> int:
             cond_a_regex=args.cond_a_regex,
             cond_b_regex=args.cond_b_regex,
         )
+        import hashlib
+
+        sorted_shared = sorted(shared_pgs)
+        set_sha = hashlib.sha256("\n".join(sorted_shared).encode("utf-8")).hexdigest()[:16]
+        scope_tag = "STRICT_COMMON_QUANT" if args.strict_common_quant else "SHARED_ONLY"
         print(
             f"\n=== STRICTLY SHARED PROTEINS HEAD-TO-HEAD "
-            f"(n = {len(shared_pgs):,} shared PGs; Fixed Consensus Q1..Q5 across all tools) ==="
+            f"(n = {len(shared_pgs):,} PGs [{scope_tag}, sha256={set_sha}]; Fixed Consensus Q1..Q5 across all tools) ==="
         )
+        if args.manifest_out:
+            man_p = Path(args.manifest_out)
+            man_p.parent.mkdir(parents=True, exist_ok=True)
+            pl.DataFrame(
+                {
+                    "Protein.Group": sorted_shared,
+                    "Species": [classify_hye_protein_group(pg, acc_to_sp) for pg in sorted_shared],
+                    "Consensus.Quintile": [int(cons_q_map.get(pg, 0)) for pg in sorted_shared],
+                }
+            ).write_csv(man_p, separator="\t")
+            print(f"[Saved] Shared-set membership manifest (sha256={set_sha}) -> {man_p}")
         for lbl, pth in methods:
             res_sh = evaluate_hye_pg_matrix(
                 pth,
@@ -1127,15 +1191,20 @@ def main() -> int:
                 fixed_quintile_map=(cons_q_map if cons_q_map else None),
             )
             all_reports["shared_proteins"][lbl] = res_sh
-            _print_method_report(lbl, "SHARED_ONLY", res_sh)
-            summary_rows.append(_flatten_summary_row(lbl, "SHARED_ONLY", res_sh))
+            _print_method_report(lbl, scope_tag, res_sh)
+            summary_rows.append(_flatten_summary_row(lbl, scope_tag, res_sh))
 
-        # Paired 1,000-resample bootstrap 95% CIs vs the first method (and vs DIA-NN if present)
+        # Paired 1,000-resample bootstrap 95% CIs vs reference method (preferring DIA-NN HighAcc / DIA-NN if present)
         ref_lbl, ref_pth = methods[-1]
         for lbl_c, pth_c in methods:
-            if "diann" in lbl_c.lower():
+            if "highacc" in lbl_c.lower() or "high_acc" in lbl_c.lower():
                 ref_lbl, ref_pth = lbl_c, pth_c
                 break
+        else:
+            for lbl_c, pth_c in methods:
+                if "diann" in lbl_c.lower():
+                    ref_lbl, ref_pth = lbl_c, pth_c
+                    break
         paired_diffs: Dict[str, Dict[str, float]] = {}
         print(f"\n=== PAIRED PROTEIN-LEVEL BOOTSTRAP 95% CI (n_boot=1,000; Method minus {ref_lbl}) ===")
         for lbl, pth in methods:
@@ -1151,16 +1220,26 @@ def main() -> int:
                 true_fc=true_fc,
                 min_reps_per_cond=args.min_reps,
                 n_boot=1000,
+                fixed_quintile_map=(cons_q_map if cons_q_map else None),
             )
             if pd:
                 paired_diffs[f"{lbl}_vs_{ref_lbl}"] = pd
+                q1_s = (
+                    f" | ΔQ1Slp={pd['d_q1_slope']:+.4f} [{pd['d_q1_slope_lo']:+.4f}..{pd['d_q1_slope_hi']:+.4f}]"
+                    if "d_q1_slope" in pd
+                    else ""
+                )
                 print(
-                    f"  {lbl:<16} - {ref_lbl:<12} (n={pd['n_paired']:,}) | "
-                    f"ΔSlope={pd['d_slope']:+.4f} [{pd['d_slope_lo']:+.4f}..{pd['d_slope_hi']:+.4f}] | "
+                    f"  {lbl:<18} - {ref_lbl:<15} (n={pd['n_paired']:,}) | "
+                    f"ΔSlope={pd['d_slope']:+.4f} [{pd['d_slope_lo']:+.4f}..{pd['d_slope_hi']:+.4f}]"
+                    f"{q1_s} | "
                     f"ΔCV={pd['d_cv_pp']:+.2f}pp [{pd['d_cv_lo']:+.2f}..{pd['d_cv_hi']:+.2f}] | "
-                    f"ΔH_MAE={pd['d_hmae']:+.4f} [{pd['d_hmae_lo']:+.4f}..{pd['d_hmae_hi']:+.4f}]"
+                    f"ΔH_MAE={pd['d_hmae']:+.4f} [{pd['d_hmae_lo']:+.4f}..{pd['d_hmae_hi']:+.4f}] | "
+                    f"ΔY_MAE={pd['d_ymae']:+.4f} [{pd['d_ymae_lo']:+.4f}..{pd['d_ymae_hi']:+.4f}] | "
+                    f"ΔE_MAE={pd['d_emae']:+.4f} [{pd['d_emae_lo']:+.4f}..{pd['d_emae_hi']:+.4f}]"
                 )
         all_reports["paired_bootstrap_diffs"] = paired_diffs
+        all_reports["shared_set_sha256"] = set_sha
 
     if args.tsv_out:
         out_p = Path(args.tsv_out)

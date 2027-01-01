@@ -10,6 +10,7 @@ Subcommands (all existing `benchmarks/` and `webapp/` scripts remain untouched):
   - `immediate build-lib`    : Distill an instrument-specific empirical library from .raw + predicted library/FASTA
   - `immediate run-libfree`  : End-to-end automated pipeline (FASTA or predicted library -> distill -> cohort search)
   - `immediate web`          : Launch ImmeDIAte Web offline explorer & XIC studio
+  - `immediate app`          : Launch ImmeDIAte lightweight native desktop app (pywebview)
 """
 
 from __future__ import annotations
@@ -26,7 +27,8 @@ _SUBCOMMANDS = {
     "predict-lib": "Generate a GPU-predicted .parquet spectral library from a UniProt FASTA",
     "build-lib": "Distill an instrument-specific empirical library from .raw runs + predicted library/FASTA",
     "run-libfree": "Run the end-to-end pipeline (FASTA or predicted library -> distill -> search -> quant)",
-    "web": "Launch ImmeDIAte Web offline Result Explorer & XIC Studio",
+    "web": "Launch ImmeDIAte Web offline Result Explorer & XIC Studio (browser / LAN)",
+    "app": "Launch ImmeDIAte lightweight native desktop app (Windows Search+Viewer / macOS Viewer)",
 }
 
 
@@ -101,6 +103,8 @@ def _print_help() -> None:
         "       immediate build-lib --predicted-lib <predicted_lib.parquet> --raw-dir <raw_dir> --out-dir <out_dir>",
         "  4. Launch offline ImmeDIAte Web Studio:",
         "       immediate web --port 8080 --demo",
+        "  5. Launch lightweight native Desktop App:",
+        "       immediate app",
         "",
         "Commands:",
     ]
@@ -124,6 +128,8 @@ def build_dispatch_plan(argv: Sequence[str]) -> tuple[str, List[str]]:
 
     subcmd = argv[0]
     rest = list(argv[1:])
+    if subcmd == "desktop":
+        subcmd = "app"
     if subcmd not in _SUBCOMMANDS:
         raise ValueError(f"Unknown command '{subcmd}'. Available: {', '.join(_SUBCOMMANDS)}")
 
@@ -147,7 +153,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _print_help()
         return 0
     if subcmd == "version":
-        print("ImmeDIAte 2.3.0 (rtdia)")
+        print("ImmeDIAte 2.3.1 (rtdia)")
         return 0
     if subcmd == "predict-lib":
         from rtdia.predict_lib import main as predict_lib_main
@@ -160,6 +166,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _run_script("benchmarks/run_libfree_pipeline.py", rest)
     if subcmd == "web":
         return _run_script("webapp/start_immediate_web.py", rest)
+    if subcmd == "app":
+        return _run_script("webapp/start_immediate_desktop.py", rest)
     return 2
 
 

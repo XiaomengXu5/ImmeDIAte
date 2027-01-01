@@ -155,6 +155,7 @@ class LoadedCohort:
                 "First.Protein.Description",
                 "N.Sequences",
                 "N.Proteotypic.Sequences",
+                "Reporting.Tier",
             }
             self.run_names = [c for c in self.pg_df.columns if c not in meta_cols]
             self.pg_ids = np.asarray(
@@ -635,9 +636,12 @@ class LoadedCohort:
 
         na_f = n_a[idx_elig].astype(np.float64)
         nb_f = n_b[idx_elig].astype(np.float64)
-        se_a = va / na_f
-        se_b = vb / nb_f
-        se_tot = np.sqrt(np.maximum(se_a + se_b, 1e-12))
+        # Small log2 variance floor (SD ~ 0.01 log2 ~= 0.7% CV) prevents identical-value
+        # replicates from producing t=1e6 / -log10(p)=300 outliers that crush the Y-axis.
+        var_floor = 1e-4
+        se_a = np.maximum(va, var_floor) / na_f
+        se_b = np.maximum(vb, var_floor) / nb_f
+        se_tot = np.sqrt(se_a + se_b)
         log2fc = mb - ma
         t_stat = log2fc / se_tot
 
@@ -648,7 +652,7 @@ class LoadedCohort:
 
         pvals = _normal_two_sided_p(t_stat, df)
         qvals = _benjamini_hochberg(pvals)
-        neg_log10_p = -np.log10(np.clip(pvals, 1e-300, 1.0))
+        neg_log10_p = np.minimum(-np.log10(np.clip(pvals, 1e-50, 1.0)), 50.0)
 
         points: List[Dict[str, Any]] = []
         n_up = 0

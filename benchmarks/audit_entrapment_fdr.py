@@ -56,6 +56,7 @@ _META_COLS = {
     "First.Protein.Description",
     "N.Sequences",
     "N.Proteotypic.Sequences",
+    "Reporting.Tier",
     "Precursor.Id",
     "Stripped.Sequence",
     "Modified.Sequence",

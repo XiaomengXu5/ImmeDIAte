@@ -14,7 +14,7 @@ from .protocol import (
     write_csrbin_from_arrays,
 )
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 __all__ = [
     "RTDIA_COARSE_STRIDE",
     "RTDIA_MAGIC_V21",

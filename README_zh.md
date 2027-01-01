@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0%20(MIT%20%2B%20No%20Claude)-blue.svg" alt="License: MITNC-1.0" /></a>
-  <a href="https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/v2.3.0"><img src="https://img.shields.io/badge/Release-v2.3.0-0D9488.svg" alt="Release v2.3.0" /></a>
+  <a href="https://github.com/XiaomengXu5/ImmeDIAte/releases/tag/v2.3.1"><img src="https://img.shields.io/badge/Release-v2.3.1-0D9488.svg" alt="Release v2.3.1" /></a>
 </p>
 
 **ImmeDIAte**（`rtdia`）是一款干净构建的 GPU 原生数据非依赖采集（DIA）蛋白质组学引擎，可在单张消费级工作站显卡（如 NVIDIA RTX 3060 12 GB）上端到端完成 **谱图库预测、实测经验库蒸馏、高速有库队列搜库、零重读跨针 MBR、鲁棒蛋白定量（`SEB-Huber-BTF`）与离线色谱可视化**。
@@ -26,7 +26,8 @@
 | **已有实测经验库 `.parquet`**（或下载我们的公开 HYE 示例库） | **路线 1：现成库直接极速搜库** *（最快上手）* | `immediate search` |
 | **人类 `.raw` 数据**（还没建过库） | **路线 2：下载预预测人类库 → 蒸馏专属经验库 → 秒搜全队列** *（免装 `peptdeep`）* | `immediate build-lib` → `immediate search` |
 | **自定义物种 / 修饰 FASTA**（小鼠、酵母、细菌、自定义 m/z） | **路线 3：FASTA 建预测库 → Raw 蒸馏经验库 → 搜库** | `immediate predict-lib` → `immediate build-lib` → `immediate search` |
-| **纯 CPU 本地看结果 / 核验原始 XIC 色谱图** | **离线 Web 可视化工作室** *（内置 12 针演示数据）* | `immediate web --demo` |
+| **图形界面一键搜库 / 看结果（桌面原生窗口）** | **轻量原生桌面端** *（Win 搜库+可视化 / Mac 纯 CPU 可视化）* | `immediate app` *（或 `--demo`）* |
+| **纯 CPU 浏览器 / 局域网共享看结果** | **离线 Web 可视化工作室** *（内置 12 针演示数据）* | `immediate web --demo` |
 
 *(如果想把路线 2 + 路线 3 合并成一条无人值守命令，直接运行 `immediate run-libfree` 即可；`benchmarks/` 下的原始脚本也全部保留兼容。)*
 
@@ -171,18 +172,23 @@ immediate search \
   --out-prefix my_cohort
 ```
 
-### 离线可视化：ImmeDIAte Web 工作室（`webapp/`）
+### 轻量原生桌面端与离线 Web 工作室（`webapp/`）
+
+ImmeDIAte 提供基于 `pywebview` 的**轻量原生桌面端**（约 2 MB，直接调用 Windows Edge WebView2 / macOS WKWebView，不打包 Chromium），支持原生文件/目录选择、窗口拖拽文件夹与 `.raw`/`.parquet`/`.fasta`、Finder/Explorer 定位以及 SVG 原生另存为；仓库已附带预编译离线前端，**Windows 工作站免装 Node.js**：
 
 ```bash
-pip install -r webapp/requirements-web.txt
-cd webapp/frontend && npm install && npm run build && cd ../..
+# 1. 安装轻量桌面壳依赖（一次性）
+pip install -r webapp/requirements-desktop.txt
 
-# 零数据快速体验（内置 12 针仿真演示队列，纯 CPU 运行）
-immediate web --port 8080 --demo
-
-# 或打开你自己的搜库输出目录（支持局域网浏览器访问）
-immediate web --host 0.0.0.0 --port 8080 --cohort ./my_cohort/out
+# 2. 启动原生桌面端（Win 侧重 GPU 搜库 + 可视化；Mac 侧重纯 CPU 结果展示 + Stage-2 重定量）
+immediate app
+immediate app --demo                        # 零数据体验内置 12 针演示队列（纯 CPU）
+immediate app --cohort ./my_cohort/out      # 直接打开已有搜库输出目录
 ```
+
+- **双击启动器**：Windows 使用 [`scripts/launch_immediate_windows.bat`](scripts/launch_immediate_windows.bat)，macOS 使用 [`scripts/launch_immediate_macos.command`](scripts/launch_immediate_macos.command)。
+- **浏览器 / 局域网共享模式**：`immediate web --host 0.0.0.0 --port 8080 --cohort ./my_cohort/out`。
+- *(仅在二次开发修改前端源码时需要 `cd webapp/frontend && npm install && npm run build`。)*
 
 ---
 
@@ -190,7 +196,7 @@ immediate web --host 0.0.0.0 --port 8080 --cohort ./my_cohort/out
 
 - **完整中文使用文档**：[`docs/DOCUMENTATION_ZH.md`](docs/DOCUMENTATION_ZH.md)
 - **Full English Documentation**：[`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md)
-- **ImmeDIAte Web 使用说明**：[`webapp/USER_GUIDE.md`](webapp/USER_GUIDE.md) | [`webapp/README.md`](webapp/README.md)
+- **桌面端与 Web 工作室使用说明**：[`webapp/USER_GUIDE.md`](webapp/USER_GUIDE.md) | [`webapp/README.md`](webapp/README.md)
 - **运行单元测试**：
   ```bash
   PYTHONPATH=engine:. python -m unittest discover -s tests -v

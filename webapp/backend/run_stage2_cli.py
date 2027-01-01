@@ -77,9 +77,9 @@ def main() -> int:
     print(
         f"[Stage 2 Complete in {res.timings_sec.get('total_s', 0.0):.2f} s!] "
         f"Global 1% Precursors = {res.n_global_precursors_1pct:,}, "
-        f"Global 1% Protein Groups = {res.n_global_proteins_1pct:,}, "
+        f"Primary (>=2-pep) PGs = {res.n_primary_proteins_2plus_pep:,} (All nominal 1% PGs = {res.n_global_proteins_1pct:,}), "
         f"Completeness = {100.0 * res.completeness_before_mbr:.1f}% -> {100.0 * res.completeness_after_mbr:.1f}%, "
-        f"PG Matrix = {res.pg_matrix_path}",
+        f"Primary PG Matrix = {res.primary_pg_matrix_path}, Full PG Matrix = {res.pg_matrix_path}",
         flush=True,
     )
     if res.postprocess_pg_matrix_path:

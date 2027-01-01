@@ -374,6 +374,121 @@ class TestMilestoneAStatisticalFixes(unittest.TestCase):
         s_dist = inspect.signature(distill_empirical_library).parameters
         self.assertTrue(s_dist["stratify_pg_fdr"].default)
 
+    def test_v231_solve_maxlfq_max_transitions_zero_uses_all_transitions(self) -> None:
+        from rtdia.stage2_cohort import solve_maxlfq_protein
+
+        mat = np.array(
+            [
+                [100.0, 200.0, 400.0, 800.0],
+                [50.0, 100.0, 200.0, 400.0],
+                [25.0, 50.0, 100.0, 200.0],
+                [10.0, 20.0, 40.0, 80.0],
+            ],
+            dtype=np.float64,
+        )
+        ref = solve_maxlfq_protein(mat, mat, max_transitions=4)
+        out_zero = solve_maxlfq_protein(mat, mat, max_transitions=0)
+        out_neg = solve_maxlfq_protein(mat, mat, max_transitions=-1)
+
+        self.assertTrue(np.all(np.isfinite(out_zero)))
+        self.assertTrue(np.all(np.isfinite(out_neg)))
+        np.testing.assert_allclose(out_zero, ref, rtol=1e-6, atol=1e-6)
+        np.testing.assert_allclose(out_neg, ref, rtol=1e-6, atol=1e-6)
+        # Adjacent runs double in abundance -> exact +1.0 log2 step
+        diffs = np.diff(np.log2(out_zero))
+        np.testing.assert_allclose(diffs, np.ones(3), rtol=1e-5, atol=1e-5)
+
+    def test_v231_reporting_tier_primary_export_and_loader_compat(self) -> None:
+        import polars as pl
+        from benchmarks.audit_hye_quant import load_pg_matrix_for_hye
+        from rtdia.stage2_cohort import Stage2CohortResult
+        from webapp.backend.cohort_loader import CohortArtifactPaths, LoadedCohort
+        from webapp.backend.config import LocalStateStore
+
+        # Stage2CohortResult exposes primary-tier fields
+        self.assertTrue(hasattr(Stage2CohortResult, "__dataclass_fields__"))
+        self.assertIn("n_primary_proteins_2plus_pep", Stage2CohortResult.__dataclass_fields__)
+        self.assertIn("primary_pg_matrix_path", Stage2CohortResult.__dataclass_fields__)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            pg_tsv = td_p / "demo.pg_matrix.tsv"
+            pl.DataFrame(
+                {
+                    "Protein.Group": ["P1", "P2"],
+                    "Genes": ["G1", "G2"],
+                    "N.Sequences": [3, 1],
+                    "Reporting.Tier": ["primary_2plus_pep", "exploratory_1pep"],
+                    "E10H50Y40_01": [1000.0, 500.0],
+                    "E40H50Y10_01": [1050.0, 480.0],
+                }
+            ).write_csv(pg_tsv, separator="\t")
+
+            # audit_hye_quant loader must exclude Reporting.Tier from run columns
+            _, _, _, cols_a, cols_b = load_pg_matrix_for_hye(pg_tsv, "E10H50Y40", "E40H50Y10")
+            self.assertEqual(cols_a, ["E10H50Y40_01"])
+            self.assertEqual(cols_b, ["E40H50Y10_01"])
+
+            # LoadedCohort must exclude Reporting.Tier and N.Sequences from run names
+            paths = CohortArtifactPaths(
+                cohort_id="demo",
+                root_dir=td_p,
+                label="demo",
+                pg_matrix_path=pg_tsv,
+                pr_matrix_path=None,
+                qc_summary_path=None,
+                staver_pg_path=None,
+                library_index_path=None,
+                speclib_path=None,
+                gpuquant_map={},
+                csrbin_map={},
+            )
+            loaded = LoadedCohort(paths, LocalStateStore(td_p / "state.db"))
+            self.assertEqual(loaded.run_names, ["E10H50Y40_01", "E40H50Y10_01"])
+
+    def test_v231_paired_bootstrap_six_metrics_with_fixed_quintiles(self) -> None:
+        import polars as pl
+        from benchmarks.audit_hye_quant import (
+            build_consensus_abundance_quintiles,
+            compute_paired_bootstrap_diff,
+        )
+
+        rng = np.random.default_rng(7)
+        n_h, n_y, n_e = 180, 90, 45
+        pgs = [f"H{i:04d}" for i in range(n_h)] + [f"Y{i:04d}" for i in range(n_y)] + [f"E{i:04d}" for i in range(n_e)]
+        acc_to_sp = {p: ("HUMAN" if p.startswith("H") else ("YEAST" if p.startswith("Y") else "ECOLI")) for p in pgs}
+        true_fc = np.array([0.0] * n_h + [2.0] * n_y + [-2.0] * n_e)
+        base = rng.uniform(13.0, 21.0, size=len(pgs))
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            p_a, p_b = td_p / "a.tsv", td_p / "b.tsv"
+            for path, slope, sd in ((p_a, 0.94, 0.05), (p_b, 0.80, 0.09)):
+                cols = {"Protein.Group": pgs, "Genes": pgs, "N.Sequences": [3] * len(pgs), "Reporting.Tier": ["primary_2plus_pep"] * len(pgs)}
+                for r in range(3):
+                    cols[f"E10H50Y40_0{r+1}"] = np.power(2.0, base + slope * true_fc + rng.normal(0.0, sd, len(pgs)))
+                    cols[f"E40H50Y10_0{r+1}"] = np.power(2.0, base + rng.normal(0.0, sd, len(pgs)))
+                pl.DataFrame(cols).write_csv(path, separator="\t")
+
+            q_map = build_consensus_abundance_quintiles([("A", p_a), ("B", p_b)], set(pgs), acc_to_sp)
+            pd = compute_paired_bootstrap_diff(p_a, p_b, set(pgs), acc_to_sp, n_boot=200, fixed_quintile_map=q_map)
+            for k, lo, hi in (
+                ("d_slope", "d_slope_lo", "d_slope_hi"),
+                ("d_q1_slope", "d_q1_slope_lo", "d_q1_slope_hi"),
+                ("d_cv_pp", "d_cv_lo", "d_cv_hi"),
+                ("d_hmae", "d_hmae_lo", "d_hmae_hi"),
+                ("d_ymae", "d_ymae_lo", "d_ymae_hi"),
+                ("d_emae", "d_emae_lo", "d_emae_hi"),
+            ):
+                self.assertIn(k, pd)
+                self.assertIn(lo, pd)
+                self.assertIn(hi, pd)
+                self.assertTrue(np.isfinite(pd[k]))
+            self.assertGreater(pd["d_slope_lo"], 0.08)
+            self.assertGreater(pd["d_q1_slope_lo"], 0.05)
+            self.assertLess(pd["d_ymae_hi"], 0.0)
+            self.assertLess(pd["d_emae_hi"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
